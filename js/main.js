@@ -357,7 +357,7 @@ function makeJob() {
     if (it.type === 'torque' && it.axisMode === 'normal' && it.faces.length) o.axis = selectionInfo(m.tris, it.faces).normal;
     return o;
   });
-  return { tris: m.tris, buildDir: buildDir(), material: currentMaterial(), print: printSettings(), criterion: $('criterion').value,
+  return { tris: m.tris, buildDir: buildDir(), material: currentMaterial(), print: printSettings(), criterion: $('criterion').value, gpu: $('use-gpu').checked && !!navigator.gpu,
     fixtures: state.fixtures.map(it => ({ ...it })), loads, targetElements: +$('resolution').value };
 }
 function runJob(kind, job) {
@@ -544,7 +544,7 @@ function showResults(fresh) {
     row('Reaction at fixtures', fmtVec(s.reaction), 'N') +
     row('Mass (with infill)', fmt(s.massGrams), 'g') +
     row('Mesh', `${s.elements.toLocaleString()} el., ${fmt(s.elementSize, 2)} mm`) +
-    row('Solver', `${s.iterations} it., ${(s.timeMs / 1000).toFixed(1)} s${s.converged ? '' : ' (not converged)'}`);
+    row('Solver', `${s.solver || 'CG'}: ${s.gpuIterations ? `${s.gpuIterations} GPU + ` : ''}${s.iterations} CPU it., solve ${((s.solveMs ?? s.timeMs) / 1000).toFixed(1)} s, total ${(s.timeMs / 1000).toFixed(1)} s${s.converged ? '' : ' (not converged)'}`);
   $('warnings').innerHTML = res.warnings.map(w => `<div>⚠ ${w}</div>`).join('') +
     (s.SF.value < (s.SFawayFromFixtures?.value ?? Infinity) * 0.8 ? `<div>ℹ The lowest SF (${fmt(s.SF.value, 2)}) is at a fixture. Stresses at sharp fixed edges are inflated by the idealised fully-rigid support; the verdict uses the value away from fixtures.</div>` : '');
   viewer.setMarkers([
@@ -631,5 +631,6 @@ $('os-show-peel').addEventListener('click', () => {
   highlightAt(s.interlayerTension.location, `FDM-FEA: highest layer peel stress ${fmt(Math.max(0, s.interlayerTension.value))} MPa is on the highlighted face.`);
 });
 onshape.init();
+if (!navigator.gpu) { $('use-gpu').checked = false; $('use-gpu').disabled = true; $('gpu-info').textContent = 'This browser has no WebGPU, so the solver runs on the CPU (multigrid).'; }
 if (onshape.embedded) $('os-debug-box').hidden = false;
 window.__3dstress = { state, viewer, loadSTLBuffer, presetSample, onshape };
