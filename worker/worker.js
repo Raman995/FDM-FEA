@@ -15,6 +15,8 @@ const ALLOWED_API = [
   /^\/api\/v\d+\/parts\/d\/[0-9a-f]{24}\/[wvm]\/[0-9a-f]{24}\/e\/[0-9a-f]{24}$/,
   /^\/api\/v\d+\/parts\/d\/[0-9a-f]{24}\/[wvm]\/[0-9a-f]{24}\/e\/[0-9a-f]{24}\/partid\/[^/]+\/stl$/,
   /^\/api\/v\d+\/partstudios\/d\/[0-9a-f]{24}\/[wvm]\/[0-9a-f]{24}\/e\/[0-9a-f]{24}\/stl$/,
+  // face IDs, so faces picked in Onshape's graphics area map onto the analysis mesh
+  /^\/api\/v\d+\/partstudios\/d\/[0-9a-f]{24}\/[wvm]\/[0-9a-f]{24}\/e\/[0-9a-f]{24}\/(tessellatedfaces|bodydetails)$/,
   /^\/api\/v\d+\/users\/sessioninfo$/,
 ];
 
@@ -36,7 +38,7 @@ export default {
     const url0 = new URL(request.url);
     if (url0.pathname === '/' && request.method === 'GET') {
       // health check you can open in a browser
-      return new Response(JSON.stringify({ ok: true, service: 'FDM-FEA Onshape relay', version: 2, configured: !!(env.ONSHAPE_CLIENT_ID && env.ONSHAPE_CLIENT_SECRET), allowedOrigins: allowed }), { headers: { 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({ ok: true, service: 'FDM-FEA Onshape relay', version: 3, configured: !!(env.ONSHAPE_CLIENT_ID && env.ONSHAPE_CLIENT_SECRET), allowedOrigins: allowed }), { headers: { 'Content-Type': 'application/json' } });
     }
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     if (!okOrigin) return new Response(JSON.stringify({ error: `Origin ${origin || '(none)'} is not allowed. Set the Worker variable ALLOWED_ORIGIN to ${origin || 'your GitHub Pages origin'} (currently: ${allowed.join(', ') || 'not set'}).` }), { status: 403, headers: { ...cors, 'Content-Type': 'application/json' } });

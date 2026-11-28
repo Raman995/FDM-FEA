@@ -2,12 +2,13 @@ import { Viewer, turbo } from './viewer.js';
 import { MATERIALS, INFILL_PATTERNS, effectiveMaterial } from './fea/materials.js';
 import { parseSTL, meshVolume } from './fea/geometry.js';
 import { selectionInfo } from './fea/loads.js';
-import { prepareModel, floodSelect, buildInterpolation, interpolateField, locate } from './model.js';
+import { prepareModel, floodSelect, buildInterpolation, interpolateField, locate, mapFacesToTriangles, pointTriDist2 } from './model.js';
 import { Onshape } from './onshape.js';
 
 const $ = id => document.getElementById(id);
 const fmt = (v, d = 3) => !Number.isFinite(v) ? '—' : Math.abs(v) >= 1e4 || (Math.abs(v) < 1e-3 && v !== 0) ? v.toExponential(2) : (+v.toPrecision(d)).toLocaleString(undefined, { maximumFractionDigits: 6 });
 const fmtVec = v => `(${v.map(x => (+x).toFixed(1)).join(', ')})`;
+const fmtDir = v => `(${v.map(x => { const r = (+x).toFixed(2); return r === '-0.00' ? '0.00' : r; }).join(', ')})`;
 
 const state = { model: null, fixtures: [], loads: [], picking: null, result: null, interp: null, nextId: 1, partName: '' };
 const viewer = new Viewer($('canvas'));
@@ -38,23 +39,63 @@ function printSettings() {
   return { layerHeight: +$('layer').value, lineWidth: +$('linew').value, walls: +$('walls').value, topBottomLayers: +$('tb').value,
     infill: +$('infill').value / 100, pattern: $('pattern').value, adhesion: +$('adhesion').value };
 }
-function buildDir() {
+// Base build direction: the part axis that points up off the bed before any tilt.
+function baseBuildDir() {
   const v = $('build-dir').value;
   if (v !== 'custom') return v.split(',').map(Number);
   const d = [...$('build-custom').querySelectorAll('input')].map(i => +i.value);
   return Math.hypot(...d) > 0 ? d : [0, 0, 1];
+}
+// The two horizontal axes (perpendicular to the base build direction) the part can be tilted about.
+function tiltAxes(base) {
+  const l = Math.hypot(...base); const d = base.map(v => v / l);
+  const named = [['X', [1, 0, 0]], ['Y', [0, 1, 0]], ['Z', [0, 0, 1]]].filter(([, a]) => Math.abs(a[0] * d[0] + a[1] * d[1] + a[2] * d[2]) < 1e-9);
+  if (named.length === 2) return named.map(([n, a]) => ({ label: `Part ${n} axis`, axis: a }));
+  let u = Math.abs(d[2]) < 0.9 ? [-d[1], d[0], 0] : [0, -d[2], d[1]];
+  const ul = Math.hypot(...u); u = u.map(x => x / ul);
+  const w = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
+  return [{ label: `Horizontal axis 1 ${fmtDir(u)}`, axis: u }, { label: `Horizontal axis 2 ${fmtDir(w)}`, axis: w }];
+}
+function refreshTiltAxes() {
+  const sel = $('tilt-axis'), prev = sel.value, axes = tiltAxes(baseBuildDir());
+  sel.innerHTML = '';
+  axes.forEach((a, i) => sel.add(new Option(a.label, String(i))));
+  sel.value = axes[+prev] ? prev : '0';
+}
+function tiltAngle() {
+  const v = $('tilt').value;
+  return v === 'custom' ? (+$('tilt-custom').value || 0) : +v;
+}
+// Rotate v about unit axis a by ang degrees (Rodrigues).
+function rotateAbout(v, a, ang) {
+  const t = ang * Math.PI / 180, c = Math.cos(t), sn = Math.sin(t);
+  const dot = a[0] * v[0] + a[1] * v[1] + a[2] * v[2];
+  const cr = [a[1] * v[2] - a[2] * v[1], a[2] * v[0] - a[0] * v[2], a[0] * v[1] - a[1] * v[0]];
+  return [0, 1, 2].map(k => v[k] * c + cr[k] * sn + a[k] * dot * (1 - c));
+}
+// Layer normal (stacking direction) in the part frame, after the tilt. Layers are planes perpendicular to it.
+function buildDir() {
+  const base = baseBuildDir(), l = Math.hypot(...base), d = base.map(v => v / l);
+  const ang = tiltAngle(); if (!ang) return base;
+  const ax = tiltAxes(base)[+$('tilt-axis').value || 0].axis;
+  return rotateAbout(d, ax, ang).map(v => Math.abs(v) < 1e-12 ? 0 : v);
 }
 function updateEffective() {
   const base = currentMaterial();
   const m = effectiveMaterial(base, printSettings());
   const ratio = m.Zt / m.Xt;
   $('eff-mat').innerHTML = `Effective for these settings: layer adhesion <b>${fmt(m.Zt)} MPa</b> vs ${fmt(m.Xt)} MPa along layers (<b>${Math.round(ratio * 100)}%</b>), interlayer shear ${fmt(m.Sz)} MPa. Walls ${fmt(m.wallThickness)} mm, skins ${fmt(m.skinThickness)} mm.` + (base.warning ? `<br><span style="color:var(--warn)">${base.warning}</span>` : '');
-  viewer.setLayers(buildDir(), +$('layer').value || 0.2, $('show-layers').checked);
+  viewer.setLayers(buildDir(), +$('layer').value || 0.2, $('show-layers').checked, $('show-plate').checked);
+  const d = buildDir(), ang = tiltAngle();
+  $('layer-dir').innerHTML = `Layer lines are drawn on the part as it sits in Onshape. Layers stack along ${fmtDir(d)}` +
+    (ang ? `: the part is tilted ${fmt(ang)}° about the ${$('tilt-axis').selectedOptions[0]?.text.replace(/ \(.*/, '') || 'chosen axis'}, so the layers lean ${fmt(Math.abs(ang))}° relative to a flat print.` : '.');
 }
 $('material').addEventListener('change', renderProps);
-for (const id of ['layer', 'linew', 'walls', 'tb', 'infill', 'pattern', 'adhesion', 'show-layers']) $(id).addEventListener('change', () => { updateEffective(); markStale(); });
-$('build-dir').addEventListener('change', () => { $('build-custom').hidden = $('build-dir').value !== 'custom'; updateEffective(); markStale(); });
-$('build-custom').addEventListener('change', () => { updateEffective(); markStale(); });
+for (const id of ['layer', 'linew', 'walls', 'tb', 'infill', 'pattern', 'adhesion', 'show-layers', 'show-plate', 'tilt-axis', 'tilt-custom']) $(id).addEventListener('change', () => { updateEffective(); markStale(); });
+$('build-dir').addEventListener('change', () => { $('build-custom').hidden = $('build-dir').value !== 'custom'; refreshTiltAxes(); updateEffective(); markStale(); });
+$('build-custom').addEventListener('change', () => { refreshTiltAxes(); updateEffective(); markStale(); });
+$('tilt').addEventListener('change', () => { $('tilt-custom-row').hidden = $('tilt').value !== 'custom'; updateEffective(); markStale(); });
+refreshTiltAxes();
 renderProps();
 
 // ---------- model loading ----------
@@ -67,7 +108,7 @@ async function loadSTLBuffer(buf, name) {
   }
   state.model = prepareModel(tris);
   state.partName = name;
-  state.fixtures = []; state.loads = []; state.result = null; state.interp = null; state.picking = null;
+  state.fixtures = []; state.loads = []; state.result = null; state.interp = null; state.picking = null; state.faceMap = null;
   viewer.setModel(state.model);
   viewer.setMarkers([], $('overlay'));
   $('results').hidden = true;
@@ -169,7 +210,8 @@ function renderItems() {
       d.style.setProperty('--c', '#' + def.color.toString(16).padStart(6, '0'));
       const area = it.faces.length && state.model ? selectionInfo(state.model.tris, it.faces).area : 0;
       d.innerHTML = `<div class="top"><b>${it.name}</b>${def.noFaces ? '' : `<button data-a="pick" class="${state.picking === it ? 'active' : ''}">${state.picking === it ? 'Done' : 'Pick'}</button>`}<button data-a="del" title="Remove">✕</button></div>
-        ${def.noFaces ? '<div class="meta">Acts on the whole part</div>' : `<div class="meta">${it.faces.length ? `${it.faces.length} facets · ${fmt(area)} mm²` : '<span style="color:var(--warn)">No faces selected</span>'}</div>`}`;
+        ${def.noFaces ? '<div class="meta">Acts on the whole part</div>' : `<div class="meta">${it.faces.length ? `${it.faces.length} facets · ${fmt(area)} mm²` : '<span style="color:var(--warn)">No faces selected</span>'}</div>`}
+        ${state.picking === it && onshapeFaces() ? '<div class="meta pick-hint">Select faces in Onshape’s graphics area. This item follows your Onshape selection. Click <b>Done</b> when finished.</div>' : ''}`;
       for (const f of def.fields) {
         if (f.showIf && !f.showIf(it)) continue;
         const row = document.createElement('div'); row.className = 'row';
@@ -215,10 +257,40 @@ function renderItems() {
 function startPick(it) {
   state.picking = it;
   if (state.result) showResults(false);
+  if (onshapeFaces()) {
+    // Show the item's current faces in Onshape, then follow the Onshape selection.
+    const ids = new Set(); for (const t of it.faces) { const f = state.faceMap.faceOf[t]; if (f >= 0) ids.add(state.faceMap.ids[f]); }
+    onshape.highlight([...ids]);
+  }
   $('pick-banner').hidden = false;
   $('pick-banner').innerHTML = `Picking faces for <b>${it.name}</b> — click faces on the model <button id="pick-done">Done</button>`;
   $('pick-done').onclick = stopPick;
   renderItems();
+}
+// True when faces can be picked in Onshape's own graphics area (inside Onshape, face IDs known).
+function onshapeFaces() { return !!(onshape?.embedded && onshape.inOnshape && state.faceMap); }
+function pickFromOnshape(faceIds) {
+  const it = state.picking; if (!it || !state.faceMap || !state.model) return false;
+  const want = new Set(faceIds), { faceOf, ids } = state.faceMap, out = [];
+  for (let t = 0; t < faceOf.length; t++) if (faceOf[t] >= 0 && want.has(ids[faceOf[t]])) out.push(t);
+  if (!out.length) return false;
+  it.faces = out;
+  renderItems(); markStale();
+  return true;
+}
+// Highlight the Onshape face nearest to a point (part frame, mm).
+function highlightAt(p, bubble) {
+  if (!onshapeFaces() || !p) return false;
+  const tris = state.model.tris, { faceOf, ids } = state.faceMap;
+  let best = Infinity, bt = -1;
+  for (let t = 0; t < faceOf.length; t++) {
+    if (faceOf[t] < 0) continue;
+    const d = pointTriDist2(p, tris, t * 9); if (d < best) { best = d; bt = t; }
+  }
+  if (bt < 0) return false;
+  onshape.highlight([ids[faceOf[bt]]]);
+  if (bubble) onshape.showBubble(bubble);
+  return true;
 }
 function stopPick() { state.picking = null; $('pick-banner').hidden = true; renderItems(); }
 viewer.onPick = (subFace, point, ev) => {
@@ -318,6 +390,9 @@ $('run').addEventListener('click', async () => {
     state.autoScale = maxD > 0 ? 0.08 * state.model.diag / maxD : 1;
     $('scale').value = 50;
     showResults(true);
+    setPreview(true);
+    if (matchMedia('(max-width: 760px)').matches) $('view').scrollIntoView({ behavior: 'smooth' });
+    if (onshapeFaces()) highlightAt((res.summary.SFawayFromFixtures || res.summary.SF)?.location);
   } catch (err) { showError(err.message); }
 });
 function showError(msg) {
@@ -329,12 +404,15 @@ $('orient').addEventListener('click', async () => {
   stopPick();
   const job = makeJob();
   job.targetElements = Math.min(job.targetElements, 12000);
-  job.candidates = [{ label: 'Z up', dir: [0, 0, 1] }, { label: 'X up', dir: [1, 0, 0] }, { label: 'Y up', dir: [0, 1, 0] }];
-  const cur = buildDir(); if (!job.candidates.some(c => c.dir.every((v, i) => Math.abs(Math.abs(v) - Math.abs(cur[i])) < 1e-9))) job.candidates.push({ label: 'Current', dir: cur });
+  const r45 = Math.SQRT1_2;
+  job.candidates = [{ label: 'Z up', dir: [0, 0, 1] }, { label: 'X up', dir: [1, 0, 0] }, { label: 'Y up', dir: [0, 1, 0] },
+    { label: 'Z up, 45° about X', dir: [0, -r45, r45], base: '0,0,1', tilt: 45, axis: 0 }, { label: 'Z up, 45° about Y', dir: [r45, 0, r45], base: '0,0,1', tilt: 45, axis: 1 }];
+  const cur = buildDir(), cl = Math.hypot(...cur);
+  if (!job.candidates.some(c => Math.abs(c.dir.reduce((a, v, i) => a + v * cur[i], 0)) / cl > 1 - 1e-9)) job.candidates.push({ label: 'Current', dir: cur, current: true });
   try {
     const r = await runJob('orientation', job);
     state.orient = r.rows; renderOrient();
-    $('results').hidden = false;
+    $('results').hidden = false; setPreview(true);
   } catch (err) { showError(err.message); }
 });
 function renderOrient() {
@@ -346,8 +424,14 @@ function renderOrient() {
     `<tr class="${r === best ? 'best' : ''}"><td>${r.label}</td><td>${fmt(r.SFaway ?? r.SF, 2)}</td><td>${(r.modeAway ?? r.mode) === 'layer' ? 'layers' : 'bulk'}</td><td>${fmt(r.interlayerTension, 2)}</td></tr>`).join('')}</table>
   ${best ? `<p class="hint">Best: <b>${best.label}</b>. Supports, bed adhesion and print time are not considered. <button id="use-best">Use ${best.label}</button></p>` : ''}`;
   $('use-best')?.addEventListener('click', () => {
-    const v = best.dir.join(','); const opt = [...$('build-dir').options].find(o => o.value === v);
-    if (opt) $('build-dir').value = v; else { $('build-dir').value = 'custom'; $('build-custom').hidden = false; $('build-custom').querySelectorAll('input').forEach((inp, i) => inp.value = best.dir[i]); }
+    if (!best.current) {
+      const v = best.base || best.dir.join(','); const opt = [...$('build-dir').options].find(o => o.value === v);
+      if (opt) $('build-dir').value = v; else { $('build-dir').value = 'custom'; $('build-custom').querySelectorAll('input').forEach((inp, i) => inp.value = best.dir[i]); }
+      $('build-custom').hidden = $('build-dir').value !== 'custom';
+      refreshTiltAxes();
+      $('tilt').value = best.tilt ? String(best.tilt) : '0'; $('tilt-custom-row').hidden = true;
+      if (best.tilt) $('tilt-axis').value = String(best.axis);
+    }
     updateEffective(); markStale();
   });
 }
@@ -427,6 +511,7 @@ function drawLegend(key, lo, hi) {
 function showResults(fresh) {
   const res = state.result; if (!res) return;
   $('results').hidden = false;
+  $('os-results').hidden = !onshapeFaces();
   const s = res.summary;
   const sf = s.SFawayFromFixtures || s.SF;
   const iso = s.SFiso?.value;
@@ -504,8 +589,17 @@ $('theme').addEventListener('click', () => {
 });
 
 // ---------- Onshape ----------
-const onshape = new Onshape({
+var onshape = new Onshape({
   onStatus: html => { $('model-info').innerHTML = html; },
+  onFaces: ids => pickFromOnshape(ids),
+  onFaceMap: faces => {
+    state.faceMap = faces && state.model ? mapFacesToTriangles(state.model, faces) : null;
+    const mapped = state.faceMap ? state.faceMap.faceOf.reduce((a, f) => a + (f >= 0), 0) : 0;
+    if (state.faceMap && mapped < 0.9 * state.faceMap.faceOf.length) console.warn(`FDM-FEA: only ${mapped}/${state.faceMap.faceOf.length} triangles matched an Onshape face`);
+    setPreview(!onshapeFaces() || !!state.result);
+    renderItems();
+  },
+  onContext: os => { if (os.embedded) document.body.classList.add('in-onshape'); },
   onSTL: async (buf, name, material) => {
     $('units').value = '1';
     await loadSTLBuffer(buf, name);
@@ -517,5 +611,25 @@ const onshape = new Onshape({
     }
   },
 });
+// Inside Onshape the part is chosen and faces are picked in Onshape's own graphics area, so the
+// app's 3D preview stays collapsed until there are results to show (Onshape does not let
+// extensions draw colour contours in its viewport).
+function setPreview(on) {
+  const inOs = onshapeFaces();
+  document.getElementById('app').classList.toggle('no-view', !on);
+  $('preview-row').hidden = !inOs;
+  $('preview-toggle').textContent = on ? 'Hide 3D preview' : 'Show 3D preview';
+  if (on) requestAnimationFrame(() => { viewer.resize(); viewer.fitView(); });
+}
+$('preview-toggle').addEventListener('click', () => setPreview(document.getElementById('app').classList.contains('no-view')));
+$('os-show-weak').addEventListener('click', () => {
+  const s = state.result?.summary; const sf = s?.SFawayFromFixtures || s?.SF; if (!sf) return;
+  highlightAt(sf.location, `FDM-FEA: lowest safety factor ${fmt(sf.value, 2)} is on the highlighted face.`);
+});
+$('os-show-peel').addEventListener('click', () => {
+  const s = state.result?.summary; if (!s?.interlayerTension) return;
+  highlightAt(s.interlayerTension.location, `FDM-FEA: highest layer peel stress ${fmt(Math.max(0, s.interlayerTension.value))} MPa is on the highlighted face.`);
+});
 onshape.init();
-window.__3dstress = { state, viewer, loadSTLBuffer, presetSample };
+if (onshape.embedded) $('os-debug-box').hidden = false;
+window.__3dstress = { state, viewer, loadSTLBuffer, presetSample, onshape };

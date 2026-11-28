@@ -102,6 +102,13 @@ table.props input { width: 100%; padding: 3px 5px; min-height: 24px; }
 @media (max-width: 760px) {
   #app { flex-direction: column; height: auto; }
   #sidebar { width: 100%; border-right: 0; order: 2; padding: 10px 16px; }
-  #view { height: 70vh; order: 1; }
-  #results { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: 55%; }
+  #view { height: auto; order: 1; }
+  #canvas { position: relative; height: 60vh; }
+  #overlay { bottom: auto; height: 60vh; }
+  #results { position: static; width: auto; max-height: none; margin: 8px; }
 }
+/* Inside Onshape: the part and faces are picked in Onshape's graphics area, the preview is collapsed until results exist */
+#app.no-view #view { display: none; }
+#app.no-view #sidebar { width: 100%; max-width: none; border-right: 0; }
+.pick-hint { color: var(--blue); }
+#os-debug { white-space: pre-wrap; word-break: break-all; font-size: 11px; max-height: 200px; overflow: auto; }
