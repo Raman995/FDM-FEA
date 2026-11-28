@@ -21,10 +21,13 @@ const ALLOWED_API = [
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin') || '';
-    const allowed = (env.ALLOWED_ORIGIN || '').split(',').map(s => s.trim()).filter(Boolean);
+    // Accept "https://raman995.github.io", "https://raman995.github.io/" or even the full Pages URL.
+    const toOrigin = v => { try { return new URL(v.trim()).origin; } catch { return v.trim().replace(/\/+$/, ''); } };
+    const allowed = (env.ALLOWED_ORIGIN || '').split(',').map(toOrigin).filter(Boolean);
     const okOrigin = allowed.includes(origin);
     const cors = {
-      'Access-Control-Allow-Origin': okOrigin ? origin : allowed[0] || 'null',
+      // Echo the caller's origin even when it is refused, so the app can show the reason instead of "Failed to fetch".
+      'Access-Control-Allow-Origin': origin || '*',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Authorization, Content-Type',
       'Access-Control-Max-Age': '86400',
@@ -33,10 +36,11 @@ export default {
     const url0 = new URL(request.url);
     if (url0.pathname === '/' && request.method === 'GET') {
       // health check you can open in a browser
-      return new Response(JSON.stringify({ ok: true, service: 'FDM-FEA Onshape relay', configured: !!(env.ONSHAPE_CLIENT_ID && env.ONSHAPE_CLIENT_SECRET), allowedOrigins: allowed }), { headers: { 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({ ok: true, service: 'FDM-FEA Onshape relay', version: 2, configured: !!(env.ONSHAPE_CLIENT_ID && env.ONSHAPE_CLIENT_SECRET), allowedOrigins: allowed }), { headers: { 'Content-Type': 'application/json' } });
     }
-    if (request.method === 'OPTIONS') return new Response(null, { status: okOrigin ? 204 : 403, headers: cors });
-    if (!okOrigin) return new Response('Origin not allowed', { status: 403, headers: cors });
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+    if (!okOrigin) return new Response(JSON.stringify({ error: `Origin ${origin || '(none)'} is not allowed. Set the Worker variable ALLOWED_ORIGIN to ${origin || 'your GitHub Pages origin'} (currently: ${allowed.join(', ') || 'not set'}).` }), { status: 403, headers: { ...cors, 'Content-Type': 'application/json' } });
+    if (!env.ONSHAPE_CLIENT_ID || !env.ONSHAPE_CLIENT_SECRET) return new Response(JSON.stringify({ error: 'The Worker is missing ONSHAPE_CLIENT_ID or ONSHAPE_CLIENT_SECRET (Settings -> Variables and Secrets).' }), { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } });
     const url = new URL(request.url);
     const API = env.ONSHAPE_API || 'https://cad.onshape.com';
     const OAUTH = env.ONSHAPE_OAUTH || 'https://oauth.onshape.com';

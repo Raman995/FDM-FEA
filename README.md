@@ -153,6 +153,9 @@ Onshape only shows extensions from apps you're subscribed to.
    PC, TPU), the matching filament is selected for you. Then continue from step 2 of the workflow above.
 
 **Troubleshooting**
+* *"Failed to fetch"* or *"Could not reach the sign-in Worker"*: open your Worker URL in a new tab. It should show
+  `{"ok":true,"version":2,…,"configured":true,"allowedOrigins":["https://raman995.github.io"]}`. If it shows "Hello World",
+  an older version without `"version":2`, or an error page, paste the latest `worker/worker.js` into the Worker again and click **Deploy**.
 * *"no OAuth client ID / worker URL in config.js"*: Step 4 isn't live yet. Wait for Pages to redeploy and refresh.
 * *"Origin not allowed"*: `ALLOWED_ORIGIN` must be exactly `https://raman995.github.io`.
 * *Sign-in fails with `invalid_grant` or a redirect error*: the Redirect URL in Step 2 must match
