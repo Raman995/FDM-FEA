@@ -23,12 +23,17 @@ void main() {
   float d = 0.38 + 0.5 * max(dot(n, l1), 0.0) + 0.22 * max(dot(n, l2), 0.0);
   vec3 c = vColor * d;
   if (uShowLayers > 0.5) {
+    // Layer lines are planes perpendicular to the layer normal, drawn on the part where it sits.
+    // When single layers are too fine to see on screen, every 2nd/4th/8th... layer is drawn
+    // instead, so the orientation of the layers is always visible at any zoom.
     float t = (dot(vWorld, uBuildDir) - uOrigin) / uLayer;
     float w = fwidth(t);
-    float dist = min(fract(t), 1.0 - fract(t));
-    float line = 1.0 - smoothstep(0.0, max(w, 0.02) * 1.2, dist);
-    float fade = 1.0 - smoothstep(0.25, 0.6, w);
-    c *= 1.0 - 0.28 * line * fade;
+    float k = max(1.0, exp2(ceil(log2(max(w, 1e-6) * 4.0))));
+    float tk = t / k, wk = w / k;
+    float dist = min(fract(tk), 1.0 - fract(tk));
+    float line = 1.0 - smoothstep(0.0, max(wk, 0.02) * 1.3, dist);
+    float band = mod(floor(tk), 2.0);
+    c *= (1.0 - 0.34 * line) * (1.0 - 0.05 * band);
   }
   gl_FragColor = vec4(c, 1.0);
 }`;
@@ -110,7 +115,7 @@ export class Viewer {
     this.camera.near = r / 100; this.camera.far = r * 100; this.camera.updateProjectionMatrix();
     this.size = r;
   }
-  setLayers(buildDir, layerHeight, show) {
+  setLayers(buildDir, layerHeight, show, showPlate = false) {
     const d = new THREE.Vector3(...buildDir).normalize();
     this.uniforms.uBuildDir.value.copy(d);
     this.uniforms.uLayer.value = layerHeight;
@@ -124,6 +129,8 @@ export class Viewer {
     const t = this.model.tris;
     for (let i = 0; i < t.length; i += 3) lo = Math.min(lo, t[i] * d.x + t[i + 1] * d.y + t[i + 2] * d.z);
     this.uniforms.uOrigin.value = lo;
+    // The part never moves: only the layer lines turn. The build plate is optional.
+    if (!showPlate) return;
     const r = this.size * 1.15;
     const grid = new THREE.GridHelper(r * 2, 12, 0x8896a8, 0xb5bfcc);
     grid.material.transparent = true; grid.material.opacity = 0.55;

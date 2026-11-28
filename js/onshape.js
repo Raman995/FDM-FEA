@@ -1,46 +1,147 @@
 // Onshape integration: runs entirely in the browser. Reads the document context from the
-// extension URL, signs in with OAuth (via auth.js) and exports parts as STL.
+// extension URL, signs in with OAuth (via auth.js), follows the selection in Onshape's own
+// graphics area (client messaging), and exports the selected part as STL.
 import { isConfigured, isSignedIn, signInHere, signInPopup, signOut, apiGet } from './auth.js';
 
 const $ = id => document.getElementById(id);
 const ID = /^[0-9a-f]{24}$/i;
+const ONSHAPE_ORIGIN = /^https:\/\/[a-z0-9.-]+\.onshape\.com$/i;
+
+// A query value Onshape did not fill in arrives as the literal placeholder, e.g. "{$documentId}".
+const clean = v => (v && !v.includes('{$') && v !== 'undefined' && v !== 'null' ? v : null);
+
+export function readContext(search = location.search) {
+  const q = new URLSearchParams(search);
+  const get = (...names) => { for (const n of names) { const v = clean(q.get(n)); if (v) return v; } return null; };
+  const wvmRaw = (get('workspaceOrVersion', 'wvm') || '').toLowerCase();
+  const wid = get('workspaceId', 'wid'), vid = get('versionId', 'vid'), mid = get('microversionId', 'mid');
+  const wvmid = get('workspaceOrVersionId', 'wvmid') || wid || vid || mid;
+  const wvm = wvmRaw.startsWith('v') ? 'v' : wvmRaw.startsWith('m') ? 'm' : wvmRaw.startsWith('w') ? 'w'
+    : wid ? 'w' : vid ? 'v' : mid ? 'm' : 'w';
+  return { documentId: get('documentId', 'did'), wvm, wvmid, elementId: get('elementId', 'eid'), partId: get('partId', 'pid') };
+}
+
+// Where Onshape runs (needed to talk to it with postMessage). Use the URL parameter when there is
+// one, otherwise the page that embeds us.
+function detectServer(q) {
+  const cands = [clean(q.get('server'))];
+  try { cands.push(location.ancestorOrigins?.[0]); } catch {}
+  try { if (document.referrer) cands.push(new URL(document.referrer).origin); } catch {}
+  for (const c of cands) { try { const o = new URL(c).origin; if (ONSHAPE_ORIGIN.test(o)) return o; } catch {} }
+  return window.parent !== window ? 'https://cad.onshape.com' : '';
+}
+
+// Pull entity IDs out of a SELECTION message. Onshape does not document the payload, so accept
+// the shapes seen in practice: { selections: [{ selectionType, entityType, selectionId, ... }] }.
+export function parseSelection(data) {
+  const list = data.selections || data.selection || data.selectedEntities || data.entities || [];
+  const out = [];
+  for (const s of Array.isArray(list) ? list : [list]) {
+    if (!s) continue;
+    if (typeof s === 'string') { out.push({ id: s, type: '' }); continue; }
+    const id = s.selectionId || s.deterministicId || s.entityId || s.id || s.partId || s.bodyId;
+    const type = String(s.entityType || s.selectionType || s.type || '').toUpperCase();
+    const bodyType = String(s.bodyType || '').toUpperCase();
+    if (id) out.push({ id: String(id), type: bodyType && type !== 'FACE' ? 'BODY' : type, partId: s.partId || s.bodyId || null, raw: s });
+  }
+  return out;
+}
 
 export class Onshape {
-  constructor({ onStatus, onSTL }) { this.onStatus = onStatus; this.onSTL = onSTL; }
+  // onFaces(faceIds): the user selected these faces in Onshape (used for picking load/fixture faces).
+  // onFaceMap(faces): Onshape face tessellation of the loaded part, to map faces to STL triangles.
+  constructor({ onStatus, onSTL, onFaces, onFaceMap, onContext }) {
+    Object.assign(this, { onStatus, onSTL, onFaces, onFaceMap, onContext });
+    this.partFaces = new Map(); // faceId -> partId, for the current Part Studio
+    this.loadedPart = undefined;
+  }
 
   init() {
     const q = new URLSearchParams(location.search);
-    const wvmRaw = (q.get('workspaceOrVersion') || '').toLowerCase();
-    const wvmid = q.get('workspaceOrVersionId') || q.get('workspaceId') || q.get('versionId');
-    this.ctx = {
-      documentId: q.get('documentId'),
-      wvm: wvmRaw.startsWith('v') || (!q.get('workspaceId') && q.get('versionId')) ? 'v' : wvmRaw.startsWith('m') ? 'm' : 'w',
-      wvmid,
-      elementId: q.get('elementId'),
-    };
-    this.server = q.get('server') || '';
-    this.inOnshape = ID.test(this.ctx.documentId || '') && ID.test(wvmid || '');
+    this.ctx = readContext();
+    this.embedded = window.parent !== window;
+    this.server = detectServer(q);
+    this.inOnshape = ID.test(this.ctx.documentId || '') && ID.test(this.ctx.wvmid || '');
+    window.addEventListener('message', e => this.onMessage(e));
     this.announce();
     $('os-signin').addEventListener('click', () => signInHere());
     $('os-signin-popup').addEventListener('click', async () => {
       try { await signInPopup(); this.start(); } catch (err) { this.onStatus(`<span style="color:var(--bad)">${err.message}</span>`); }
     });
     $('os-signout').addEventListener('click', () => { signOut(); this.start(); });
-    $('os-load').addEventListener('click', () => this.loadSelected());
+    $('os-load').addEventListener('click', () => this.loadSelected(true));
     $('os-part').addEventListener('change', () => this.loadSelected());
     $('os-element').addEventListener('change', () => this.listParts().then(() => this.loadSelected()).catch(err => this.fail(err)));
     $('os-url-load').addEventListener('click', () => this.loadFromUrl());
+    this.onContext?.(this);
     this.start();
   }
 
-  // Onshape only talks to an extension after it announces itself (applicationInit), and
-  // expects periodic keepAlive messages while the user works in the panel.
+  // Onshape only talks to an extension after it announces itself (applicationInit). After that it
+  // sends a SELECTION message whenever the user selects something in the graphics area.
   announce() {
-    if (window.parent === window || !/^https:\/\/[a-z0-9.-]+\.onshape\.com$/i.test(this.server)) return;
-    const base = { documentId: this.ctx.documentId, workspaceId: this.ctx.wvmid, elementId: this.ctx.elementId };
-    const post = messageName => { try { window.parent.postMessage({ ...base, messageName }, this.server); } catch {} };
-    post('applicationInit');
-    setInterval(() => post('keepAlive'), 4 * 60 * 1000);
+    if (!this.embedded || !this.server || !this.inOnshape) return;
+    this.post('applicationInit');
+    clearInterval(this.keepAlive);
+    this.keepAlive = setInterval(() => this.post('keepAlive'), 4 * 60 * 1000);
+  }
+  post(messageName, extra = {}) {
+    if (!this.embedded || !this.server) return;
+    const { documentId, wvmid, elementId } = this.ctx;
+    try { window.parent.postMessage({ documentId, workspaceId: wvmid, elementId, messageName, ...extra }, this.server); } catch {}
+  }
+  // Highlight faces in Onshape's own 3D view.
+  highlight(faceIds) {
+    if (!faceIds?.length) return false;
+    this.post('requestSelectionHighlight', { messageId: 'fdmfea-' + Date.now(),
+      selections: faceIds.map(id => ({ selectionType: 'ENTITY', entityType: 'FACE', selectionId: id })) });
+    return this.embedded;
+  }
+  showBubble(message) { this.post('showMessageBubble', { message }); }
+
+  onMessage(e) {
+    if (!ONSHAPE_ORIGIN.test(e.origin) || !e.data || typeof e.data !== 'object') return;
+    const name = e.data.messageName;
+    if (!name) return;
+    this.lastMessage = e.data;
+    if (name === 'SELECTION') this.onSelection(e.data).catch(err => this.fail(err));
+    this.renderDebug();
+  }
+
+  async onSelection(data) {
+    const sel = parseSelection(data);
+    this.lastSelection = sel;
+    if (!sel.length || !this.parts) return;
+    const partIds = new Set(this.parts.map(p => p.partId));
+    // Whole part selected (in the graphics area or the parts list)?
+    const body = sel.find(s => partIds.has(s.id) || partIds.has(s.partId));
+    // Faces: find which part they belong to.
+    const faces = sel.filter(s => s.type === 'FACE' || (!s.type && !partIds.has(s.id)));
+    let facePart = null;
+    if (faces.length) {
+      facePart = faces.find(f => partIds.has(f.partId))?.partId || null;
+      if (!facePart) { await this.loadBodyDetails(); facePart = this.partFaces.get(faces[0].id) || null; }
+    }
+    const target = body ? (partIds.has(body.id) ? body.id : body.partId) : facePart;
+    if (faces.length && this.onFaces && (!target || target === this.loadedPart)) {
+      if (this.onFaces(faces.map(f => f.id))) return; // consumed by face picking
+    }
+    if (target && target !== this.loadedPart) {
+      $('os-part').value = target;
+      await this.loadSelected();
+    }
+  }
+
+  async loadBodyDetails() {
+    const { documentId, wvm, wvmid } = this.ctx;
+    const eid = $('os-element').value;
+    if (this.bodyDetailsFor === eid) return;
+    this.bodyDetailsFor = eid;
+    try {
+      const r = await apiGet(`/api/v6/partstudios/d/${documentId}/${wvm}/${wvmid}/e/${eid}/bodydetails`);
+      this.partFaces.clear();
+      for (const b of r.bodies || []) for (const f of b.faces || []) this.partFaces.set(f.id, b.id);
+    } catch { /* older relay without this route: part switching by face just won't work */ }
   }
 
   fail(err) {
@@ -50,13 +151,18 @@ export class Onshape {
 
   start() {
     const configured = isConfigured(), authed = configured && isSignedIn();
-    $('onshape-box').hidden = !(this.inOnshape || configured);
-    $('os-url-box').hidden = !(authed && !this.inOnshape);
-    $('os-auth').hidden = !(configured && !authed);
+    $('onshape-box').hidden = !(this.inOnshape || this.embedded || configured);
+    // The URL box is only for the stand-alone page. Inside Onshape the part comes from the selection.
+    $('os-url-box').hidden = !(authed && !this.inOnshape && !this.embedded);
+    $('os-auth').hidden = !(configured && !authed && (this.inOnshape || !this.embedded));
     $('os-picker').hidden = !authed || !this.inOnshape;
     $('os-signout').hidden = !authed;
+    this.renderDebug();
+    if (this.embedded && !this.inOnshape) {
+      this.onStatus('<span style="color:var(--warn)">Onshape opened the panel without the document details. In the Developer Portal, check the extension\'s Action URL ends with <code>?documentId={$documentId}&amp;workspaceOrVersion={$workspaceOrVersion}&amp;workspaceOrVersionId={$workspaceOrVersionId}&amp;elementId={$elementId}</code> (see README, Step 5), then reload the tab.</span>');
+      return;
+    }
     if (this.inOnshape && !configured) {
-      $('onshape-box').hidden = false;
       this.onStatus('<span style="color:var(--warn)">Running inside Onshape, but this copy of the app has no OAuth client ID / worker URL in config.js. See the README, "Run it inside Onshape".</span>');
       return;
     }
@@ -77,6 +183,13 @@ export class Onshape {
     if (this.inOnshape && authed) { try { sessionStorage.removeItem('fdmfea-auto-signin'); } catch {} this.listElements(true); }
   }
 
+  renderDebug() {
+    const el = $('os-debug'); if (!el) return;
+    const m = this.lastMessage;
+    el.textContent = JSON.stringify({ context: this.ctx, server: this.server, embedded: this.embedded,
+      lastMessage: m ? JSON.stringify(m).slice(0, 1500) : 'none yet (select something in the graphics area)' }, null, 1);
+  }
+
   async listElements(autoLoad = false) {
     const { documentId, wvm, wvmid, elementId } = this.ctx;
     this.onStatus('Reading Part Studios from Onshape…');
@@ -86,8 +199,14 @@ export class Onshape {
       for (const e of els) sel.add(new Option(e.name, e.id));
       if (els.some(e => e.id === elementId)) sel.value = elementId;
       $('os-picker').hidden = false;
+      $('os-hint').hidden = !this.embedded;
       await this.listParts();
-      if (autoLoad && this.parts?.length) await this.loadSelected();
+      if (autoLoad && this.parts?.length) {
+        // Prefer the part named in the URL, then whatever is selected in Onshape when we start.
+        if (this.ctx.partId && this.parts.some(p => p.partId === this.ctx.partId)) $('os-part').value = this.ctx.partId;
+        await this.loadSelected();
+        if (this.lastMessage?.messageName === 'SELECTION') await this.onSelection(this.lastMessage);
+      }
     } catch (err) { this.fail(err); }
   }
   async listParts() {
@@ -97,15 +216,18 @@ export class Onshape {
       .filter(p => !p.bodyType || p.bodyType === 'solid')
       .map(p => ({ partId: p.partId, name: p.name, material: p.material?.displayName || p.material?.id || null }));
     this.parts = parts;
+    this.bodyDetailsFor = null;
     const sel = $('os-part'); sel.innerHTML = '';
     for (const p of parts) sel.add(new Option(p.name + (p.material ? ` (${p.material})` : ''), p.partId));
     if (parts.length > 1) sel.add(new Option('All parts (merged)', ''));
     this.onStatus(parts.length ? `${parts.length} part(s) found.` : 'No solid parts in this Part Studio.');
   }
-  async loadSelected() {
+  async loadSelected(force = false) {
     const { documentId, wvm, wvmid } = this.ctx;
     const eid = $('os-element').value, pid = $('os-part').value;
-    this.onStatus('Exporting STL from Onshape…');
+    if (!force && pid === this.loadedPart && eid === this.loadedElement) return;
+    const part = this.parts?.find(p => p.partId === pid);
+    this.onStatus(`Exporting ${part ? `“${part.name}”` : 'the Part Studio'} from Onshape…`);
     try {
       const params = new URLSearchParams({ mode: 'binary', units: 'millimeter', grouping: 'true', scale: '1',
         angleTolerance: '0.0872664626', chordTolerance: '0.02', minFacetWidth: '0.05' });
@@ -113,9 +235,34 @@ export class Onshape {
         ? `/api/v6/parts/d/${documentId}/${wvm}/${wvmid}/e/${eid}/partid/${encodeURIComponent(pid)}/stl?${params}`
         : `/api/v6/partstudios/d/${documentId}/${wvm}/${wvmid}/e/${eid}/stl?${params}`;
       const buf = await apiGet(path, true);
-      const part = this.parts?.find(p => p.partId === pid);
+      this.loadedPart = pid; this.loadedElement = eid;
       await this.onSTL(buf, part?.name || 'Onshape part', part?.material);
+      this.loadFaceMap(eid, pid);
     } catch (err) { this.fail(err); }
+  }
+  // Onshape face IDs for the loaded part, so faces picked in Onshape map onto the analysis mesh and
+  // results can be highlighted back in Onshape. Optional: needs the relay's tessellatedfaces route.
+  async loadFaceMap(eid, pid) {
+    if (!this.onFaceMap) return;
+    const { documentId, wvm, wvmid } = this.ctx;
+    const params = new URLSearchParams({ chordTolerance: '0.00002', angleTolerance: '0.0872664626',
+      outputFaceAppearances: 'false', outputVertexNormals: 'false', outputFacetNormals: 'false', outputTextureCoordinates: 'false', outputIndexTable: 'false', outputErrorFaces: 'false' });
+    if (pid) params.set('partId', pid);
+    try {
+      const bodies = await apiGet(`/api/v6/partstudios/d/${documentId}/${wvm}/${wvmid}/e/${eid}/tessellatedfaces?${params}`);
+      if (this.loadedPart !== pid || this.loadedElement !== eid) return;
+      const faces = [];
+      for (const b of bodies || []) for (const f of b.faces || []) {
+        const tris = [];
+        for (const fc of f.facets || []) {
+          const v = fc.vertices; if (!v || v.length < 3) continue;
+          for (let k = 0; k < 3; k++) { const p = Array.isArray(v[k]) ? v[k] : [v[k].x, v[k].y, v[k].z]; tris.push(p[0] * 1000, p[1] * 1000, p[2] * 1000); }
+        }
+        if (tris.length) faces.push({ id: f.id, partId: b.id, tris: new Float32Array(tris) });
+      }
+      for (const f of faces) this.partFaces.set(f.id, f.partId);
+      this.onFaceMap(faces);
+    } catch { this.onFaceMap(null); }
   }
   async loadFromUrl() {
     const m = $('os-url').value.match(/documents\/([0-9a-f]{24})\/([wvm])\/([0-9a-f]{24})\/e\/([0-9a-f]{24})/i);

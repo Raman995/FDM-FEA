@@ -14,9 +14,11 @@ inside is mostly infill with only a few solid walls around it. FDM-FEA models al
 
 * **Transversely isotropic material** in the print's *build frame*: different stiffness and strength
   along the layers (XY) and across them (Z).
-* **Build direction**: choose which part axis points up off the bed (±X/±Y/±Z or any vector). The mesh is
-  generated in the build frame, so element layers line up with print layers and the stresses across the
-  layers (peel σz, interlayer shear τz) come out directly.
+* **Build direction and print tilt**: choose which part axis points up off the bed (±X/±Y/±Z or any vector),
+  and optionally lean the part over by 15°, 30°, 45°, 60° or any angle about a horizontal axis. The part stays where
+  it is in Onshape and the layer lines drawn on it turn to match. The mesh is generated in the (tilted) build frame,
+  so element layers line up with print layers and the stresses across the layers (peel σz, interlayer shear τz)
+  come out directly.
 * **Layer height & line width** change the interlayer bond strength. **Adhesion quality** covers nozzle
   temperature, cooling, enclosure and wet filament.
 * **Walls, top/bottom skins, infill % and pattern**: each element gets an effective stiffness and strength
@@ -148,21 +150,36 @@ Onshape only shows extensions from apps you're subscribed to.
 
 ### Step 7: Use it
 Open any Part Studio and click the FDM-FEA icon in the right-hand panel strip. That's it. The panel connects to
-Onshape on its own (you already granted access when you subscribed), loads the first part of the current Part Studio,
-and remembers the connection for next time. Pick another part from the **Part** list if needed. Click **Reload part
-from Onshape** after you edit the part. If the part has an Onshape material assigned (PLA, PETG, ABS, ASA, Nylon, PC, TPU),
-the matching filament is selected for you. Then continue from step 2 of the workflow above.
+Onshape on its own (you already granted access when you subscribed) and remembers the connection for next time.
+
+* **Part**: select a part in Onshape's graphics area or parts list and it loads in the panel automatically (the first
+  part loads when the panel opens). The **Part** list is still there as a fallback. Click **Reload part from Onshape**
+  after you edit the part. If the part has an Onshape material assigned (PLA, PETG, ABS, ASA, Nylon, PC, TPU), the
+  matching filament is selected for you.
+* **Fixtures and loads**: add one (it starts in pick mode), then select its faces in Onshape's graphics area. The item
+  follows your Onshape selection until you click **Done**.
+* **Results**: after **Run analysis**, the weakest face is highlighted in Onshape, and **Show weakest spot in Onshape** /
+  **Show worst layer peel in Onshape** highlight them again. The colour stress plot appears in the panel's own 3D
+  preview, because Onshape doesn't let extensions colour its graphics area (extensions can only highlight existing
+  faces and read the selection). For a bigger plot, add the optional Element tab extension from Step 5.
+
+If the automatic connection ever fails, the panel shows **Sign in to Onshape** and **Sign in (pop-up)** buttons instead.
+Picking faces in Onshape and highlighting results need Worker version 3 (see Troubleshooting). With an older Worker,
+the panel falls back to picking faces in its own 3D preview.
 
 If the automatic connection ever fails, the panel shows **Sign in to Onshape** and **Sign in (pop-up)** buttons instead.
 
 **Troubleshooting**
 * *"Failed to fetch"* or *"Could not reach the sign-in Worker"*: open your Worker URL in a new tab. It should show
-  `{"ok":true,"version":2,…,"configured":true,"allowedOrigins":["https://raman995.github.io"]}`. If it shows "Hello World",
-  an older version without `"version":2`, or an error page, paste the latest `worker/worker.js` into the Worker again and click **Deploy**.
+  `{"ok":true,"version":3,…,"configured":true,"allowedOrigins":["https://raman995.github.io"]}`. If it shows "Hello World",
+  an older version without `"version":3`, or an error page, paste the latest `worker/worker.js` into the Worker again and click **Deploy**.
 * *"no OAuth client ID / worker URL in config.js"*: Step 4 isn't live yet. Wait for Pages to redeploy and refresh.
 * *"Origin not allowed"*: `ALLOWED_ORIGIN` must be exactly `https://raman995.github.io`.
 * *Sign-in fails with `invalid_grant` or a redirect error*: the Redirect URL in Step 2 must match
   `https://raman995.github.io/FDM-FEA/oauth-callback.html` exactly, including the capital letters in `FDM-FEA`.
+* *Selecting a part in Onshape doesn't load it*: open **Onshape connection details** at the top of the panel. It shows
+  the document IDs the panel received and the last message from Onshape. If the IDs are missing, check the Action URL
+  in Step 5. If no SELECTION message ever arrives, send a screenshot of that box with your bug report.
 * *Onshape 403*: the OAuth app needs the "read your documents" permission, and you must re-subscribe after
   changing permissions.
 * Sign-in is remembered in this browser. **Sign out of Onshape** in the panel clears it.
@@ -313,4 +330,5 @@ test/verify.mjs         analytical verification suite (`npm test`)
 * `GET /`: health check
 * `POST /token` with `{code, redirect_uri}` or `{refresh_token}`: OAuth token exchange using the secret
 * `GET /api/v6/...`: relays these read-only calls with the user's Bearer token: document elements, part list,
-  part / Part Studio STL export, session info
+  part / Part Studio STL export, Part Studio body details and tessellated faces (face IDs for picking and
+  highlighting in Onshape), session info
