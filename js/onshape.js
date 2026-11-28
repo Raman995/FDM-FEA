@@ -10,16 +10,31 @@ const ONSHAPE_ORIGIN = /^https:\/\/[a-z0-9.-]+\.onshape\.com$/i;
 // A query value Onshape did not fill in arrives as the literal placeholder, e.g. "{$documentId}".
 const clean = v => (v && !v.includes('{$') && v !== 'undefined' && v !== 'null' ? v : null);
 
-export function readContext(search = location.search) {
-  const q = new URLSearchParams(search);
-  const get = (...names) => { for (const n of names) { const v = clean(q.get(n)); if (v) return v; } return null; };
-  const wvmRaw = (get('workspaceOrVersion', 'wvm') || '').toLowerCase();
-  const wid = get('workspaceId', 'wid'), vid = get('versionId', 'vid'), mid = get('microversionId', 'mid');
-  const wvmid = get('workspaceOrVersionId', 'wvmid') || wid || vid || mid;
-  const wvm = wvmRaw.startsWith('v') ? 'v' : wvmRaw.startsWith('m') ? 'm' : wvmRaw.startsWith('w') ? 'w'
+// Reads the document context from the URL. Tolerant of the ways an Action URL gets mangled:
+// "&amp;" pasted instead of "&", other parameter spellings (workspaceId, wvmId, did ...), any case,
+// and an Onshape document URL (…/documents/<d>/w/<w>/e/<e>) anywhere in the address.
+export function readContext(href = location.href) {
+  const u = new URL(href);
+  const params = new Map();
+  const add = str => {
+    for (const [k, v] of new URLSearchParams(str.replace(/&amp;/gi, '&'))) {
+      const key = k.replace(/^(amp;)+/i, '').toLowerCase().replace(/[^a-z]/g, '');
+      if (!params.has(key) && clean(v)) params.set(key, clean(v));
+    }
+  };
+  add(u.search); if (u.hash.includes('=')) add(u.hash.slice(1));
+  const get = (...names) => { for (const n of names) { const v = params.get(n.toLowerCase()); if (v) return v; } return null; };
+  const wvmRaw = (get('workspaceOrVersion', 'wvm', 'wv') || '').toLowerCase();
+  const wid = get('workspaceId', 'wid', 'w'), vid = get('versionId', 'vid', 'v'), mid = get('microversionId', 'mid', 'm');
+  let wvmid = get('workspaceOrVersionId', 'wvmid', 'wvid') || wid || vid || mid;
+  let wvm = wvmRaw.startsWith('v') ? 'v' : wvmRaw.startsWith('m') ? 'm' : wvmRaw.startsWith('w') ? 'w'
     : wid ? 'w' : vid ? 'v' : mid ? 'm' : 'w';
-  return { documentId: get('documentId', 'did'), wvm, wvmid, elementId: get('elementId', 'eid'), partId: get('partId', 'pid') };
+  let documentId = get('documentId', 'did', 'd', 'docId'), elementId = get('elementId', 'eid', 'e', 'tabId');
+  const m = decodeURIComponent(href).match(/documents?\/([0-9a-f]{24})\/([wvm])\/([0-9a-f]{24})(?:\/e\/([0-9a-f]{24}))?/i);
+  if (m && !ID.test(documentId || '')) { documentId = m[1]; wvm = m[2].toLowerCase(); wvmid = m[3]; elementId = elementId || m[4] || null; }
+  return { documentId, wvm, wvmid, elementId, partId: get('partId', 'pid') };
 }
+const validCtx = c => ID.test(c?.documentId || '') && ID.test(c?.wvmid || '');
 
 // Where Onshape runs (needed to talk to it with postMessage). Use the URL parameter when there is
 // one, otherwise the page that embeds us.
@@ -59,9 +74,16 @@ export class Onshape {
   init() {
     const q = new URLSearchParams(location.search);
     this.ctx = readContext();
+    this.ctxSource = 'URL';
     this.embedded = window.parent !== window;
     this.server = detectServer(q);
-    this.inOnshape = ID.test(this.ctx.documentId || '') && ID.test(this.ctx.wvmid || '');
+    // Remember the context for this panel, so it survives the sign-in round trip even if the
+    // return address loses its parameters.
+    if (validCtx(this.ctx)) { try { sessionStorage.setItem('fdmfea-ctx', JSON.stringify(this.ctx)); } catch {} }
+    else if (this.embedded) {
+      try { const saved = JSON.parse(sessionStorage.getItem('fdmfea-ctx') || 'null'); if (validCtx(saved)) { this.ctx = saved; this.ctxSource = 'saved from earlier in this tab'; } } catch {}
+    }
+    this.inOnshape = validCtx(this.ctx);
     window.addEventListener('message', e => this.onMessage(e));
     this.announce();
     $('os-signin').addEventListener('click', () => signInHere());
@@ -80,7 +102,8 @@ export class Onshape {
   // Onshape only talks to an extension after it announces itself (applicationInit). After that it
   // sends a SELECTION message whenever the user selects something in the graphics area.
   announce() {
-    if (!this.embedded || !this.server || !this.inOnshape) return;
+    // Announce even without document IDs: Onshape's replies may carry them (see onMessage).
+    if (!this.embedded || !this.server) return;
     this.post('applicationInit');
     clearInterval(this.keepAlive);
     this.keepAlive = setInterval(() => this.post('keepAlive'), 4 * 60 * 1000);
@@ -104,6 +127,15 @@ export class Onshape {
     const name = e.data.messageName;
     if (!name) return;
     this.lastMessage = e.data;
+    // No context in the URL: take it from Onshape's own messages if they carry it.
+    if (!this.inOnshape) {
+      const d = e.data, c = { documentId: d.documentId, wvm: d.versionId && !d.workspaceId ? 'v' : 'w', wvmid: d.workspaceId || d.versionId || d.workspaceOrVersionId, elementId: d.elementId, partId: null };
+      if (validCtx(c)) {
+        this.ctx = c; this.ctxSource = `Onshape message (${name})`; this.inOnshape = true;
+        try { sessionStorage.setItem('fdmfea-ctx', JSON.stringify(c)); } catch {}
+        this.announce(); this.start(); return;
+      }
+    }
     if (name === 'SELECTION') this.onSelection(e.data).catch(err => this.fail(err));
     this.renderDebug();
   }
@@ -159,7 +191,8 @@ export class Onshape {
     $('os-signout').hidden = !authed;
     this.renderDebug();
     if (this.embedded && !this.inOnshape) {
-      this.onStatus('<span style="color:var(--warn)">Onshape opened the panel without the document details. In the Developer Portal, check the extension\'s Action URL ends with <code>?documentId={$documentId}&amp;workspaceOrVersion={$workspaceOrVersion}&amp;workspaceOrVersionId={$workspaceOrVersionId}&amp;elementId={$elementId}</code> (see README, Step 5), then reload the tab.</span>');
+      const got = location.search ? location.search.replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]) : '(nothing)';
+      this.onStatus(`<span style="color:var(--warn)">Onshape opened the panel without the document IDs. In the Developer Portal, set the extension's Action URL to exactly:<br><code style="user-select:all;word-break:break-all">https://raman995.github.io/FDM-FEA/?documentId={$documentId}&amp;workspaceOrVersion={$workspaceOrVersion}&amp;workspaceOrVersionId={$workspaceOrVersionId}&amp;elementId={$elementId}</code><br>then reload the Onshape tab. The panel received: <code style="word-break:break-all">${got}</code></span>`);
       return;
     }
     if (this.inOnshape && !configured) {
@@ -186,7 +219,8 @@ export class Onshape {
   renderDebug() {
     const el = $('os-debug'); if (!el) return;
     const m = this.lastMessage;
-    el.textContent = JSON.stringify({ context: this.ctx, server: this.server, embedded: this.embedded,
+    let ref = ''; try { ref = document.referrer; } catch {}
+    el.textContent = JSON.stringify({ context: this.ctx, contextFrom: this.inOnshape ? this.ctxSource : 'not found', pageUrl: location.href, referrer: ref, server: this.server, embedded: this.embedded,
       lastMessage: m ? JSON.stringify(m).slice(0, 1500) : 'none yet (select something in the graphics area)' }, null, 1);
   }
 
