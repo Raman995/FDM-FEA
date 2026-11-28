@@ -107,8 +107,9 @@ differently from what's written here.
 5. Copy the Worker's URL (something like `https://fdm-fea-auth.<your-subdomain>.workers.dev`) and open it in a
    browser. It should show `{"ok":true, … "configured":true …}`.
 
-(Prefer the command line? `cd worker`, put your client ID in `wrangler.toml`, then run `npx wrangler deploy` and
-`npx wrangler secret put ONSHAPE_CLIENT_SECRET`.)
+(Alternatively, connect the Worker to this GitHub repo under **Settings → Builds**. The repo's `wrangler.jsonc` deploys
+only `worker/worker.js` and keeps the variables you set in the dashboard. From the command line, `npx wrangler deploy`
+in the repo root does the same.)
 
 ### Step 4: Point the app at your app and Worker
 Edit [`config.js`](config.js) in the repo root (the GitHub web editor is fine) and fill in the two public values:

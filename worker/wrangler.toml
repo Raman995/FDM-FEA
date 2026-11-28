@@ -1,9 +1,7 @@
-# Optional: deploy from the command line with `npx wrangler deploy` (run inside this folder).
-# Then: npx wrangler secret put ONSHAPE_CLIENT_SECRET
+# Used when the Worker's build "root directory" is set to /worker.
+# Variables and secrets are set in the Cloudflare dashboard (Settings -> Variables and Secrets);
+# keep_vars stops deploys from wiping them.
 name = "fdm-fea-auth"
 main = "worker.js"
 compatibility_date = "2024-09-23"
-
-[vars]
-ONSHAPE_CLIENT_ID = ""
-ALLOWED_ORIGIN = "https://raman995.github.io"
+keep_vars = true
