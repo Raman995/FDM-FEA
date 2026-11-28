@@ -1,7 +1,7 @@
 {
-  "name": "3dstress",
+  "name": "fdm-fea",
   "version": "1.0.0",
-  "description": "Layer-aware FEA for FDM 3D prints - Onshape extension + standalone web app",
+  "description": "Layer-aware FEA for FDM 3D prints - Onshape extension (static, GitHub Pages) + standalone web app",
   "type": "module",
   "main": "server.js",
   "scripts": {

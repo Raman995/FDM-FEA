@@ -1,0 +1,9 @@
+# Optional: deploy from the command line with `npx wrangler deploy` (run inside this folder).
+# Then: npx wrangler secret put ONSHAPE_CLIENT_SECRET
+name = "fdm-fea-auth"
+main = "worker.js"
+compatibility_date = "2024-09-23"
+
+[vars]
+ONSHAPE_CLIENT_ID = ""
+ALLOWED_ORIGIN = "https://raman995.github.io"

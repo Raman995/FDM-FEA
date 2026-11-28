@@ -1,9 +1,9 @@
 // Generates the sample STL files in public/samples. Run: npm run samples
 import fs from 'node:fs';
-import { box, extrude, cylinder, plateWithHole } from '../public/js/fea/shapes.js';
-import { writeBinarySTL, meshVolume } from '../public/js/fea/geometry.js';
+import { box, extrude, cylinder, plateWithHole } from '../js/fea/shapes.js';
+import { writeBinarySTL, meshVolume } from '../js/fea/geometry.js';
 
-const out = new URL('../public/samples/', import.meta.url);
+const out = new URL('../samples/', import.meta.url);
 fs.mkdirSync(out, { recursive: true });
 const write = (name, tris) => {
   const f = new Float32Array(tris);

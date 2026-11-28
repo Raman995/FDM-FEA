@@ -485,7 +485,7 @@ viewer.onProbe = (hit) => {
 function download(name, data, type) { const a = document.createElement('a'); a.href = typeof data === 'string' && data.startsWith('data:') ? data : URL.createObjectURL(new Blob([data], { type })); a.download = name; a.click(); }
 $('exp-json').addEventListener('click', () => {
   const r = state.result; if (!r) return;
-  download(`${state.partName || 'part'}-3dstress.json`, JSON.stringify({ part: state.partName, buildDirection: buildDir(), print: printSettings(), material: currentMaterial(), criterion: $('criterion').value,
+  download(`${state.partName || 'part'}-fdm-fea.json`, JSON.stringify({ part: state.partName, buildDirection: buildDir(), print: printSettings(), material: currentMaterial(), criterion: $('criterion').value,
     fixtures: state.fixtures.map(({ faces, ...x }) => ({ ...x, facets: faces.length })), loads: state.loads.map(({ faces, ...x }) => ({ ...x, facets: faces.length })), summary: r.summary, warnings: r.warnings }, null, 2), 'application/json');
 });
 $('exp-csv').addEventListener('click', () => {
@@ -495,7 +495,7 @@ $('exp-csv').addEventListener('click', () => {
   for (let i = 0; i < r.summary.nodes; i++) lines.push([r.pos[3 * i], r.pos[3 * i + 1], r.pos[3 * i + 2], r.disp[3 * i], r.disp[3 * i + 1], r.disp[3 * i + 2], ...keys.map(k => r.fields[k][i])].map(v => +(+v).toPrecision(6)).join(','));
   download(`${state.partName || 'part'}-nodal-results.csv`, lines.join('\n'), 'text/csv');
 });
-$('exp-png').addEventListener('click', () => download(`${state.partName || 'part'}-3dstress.png`, viewer.screenshot()));
+$('exp-png').addEventListener('click', () => download(`${state.partName || 'part'}-fdm-fea.png`, viewer.screenshot()));
 $('fit').addEventListener('click', () => viewer.fitView());
 $('theme').addEventListener('click', () => {
   const root = document.documentElement;
