@@ -147,11 +147,13 @@ Onshape only shows extensions from apps you're subscribed to.
    the Onshape App Store while signed in) and click **Subscribe** / **Get**. Grant the permissions when asked.
 
 ### Step 7: Use it
-1. Open any Part Studio. In the right-hand panel strip there's a new FDM-FEA icon. Click it.
-2. Click **Sign in to Onshape** and allow access (only the first time). If the sign-in page doesn't load inside
-   the panel, click **Sign in (pop-up)** instead.
-3. Choose the part and click **Load part**. If the part has an Onshape material assigned (PLA, PETG, ABS, ASA, Nylon,
-   PC, TPU), the matching filament is selected for you. Then continue from step 2 of the workflow above.
+Open any Part Studio and click the FDM-FEA icon in the right-hand panel strip. That's it. The panel connects to
+Onshape on its own (you already granted access when you subscribed), loads the first part of the current Part Studio,
+and remembers the connection for next time. Pick another part from the **Part** list if needed. Click **Reload part
+from Onshape** after you edit the part. If the part has an Onshape material assigned (PLA, PETG, ABS, ASA, Nylon, PC, TPU),
+the matching filament is selected for you. Then continue from step 2 of the workflow above.
+
+If the automatic connection ever fails, the panel shows **Sign in to Onshape** and **Sign in (pop-up)** buttons instead.
 
 **Troubleshooting**
 * *"Failed to fetch"* or *"Could not reach the sign-in Worker"*: open your Worker URL in a new tab. It should show
