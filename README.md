@@ -107,8 +107,9 @@ differently from what's written here.
 5. Copy the Worker's URL (something like `https://fdm-fea-auth.<your-subdomain>.workers.dev`) and open it in a
    browser. It should show `{"ok":true, … "configured":true …}`.
 
-(Prefer the command line? `cd worker`, put your client ID in `wrangler.toml`, then run `npx wrangler deploy` and
-`npx wrangler secret put ONSHAPE_CLIENT_SECRET`.)
+(Alternatively, connect the Worker to this GitHub repo under **Settings → Builds**. The repo's `wrangler.jsonc` deploys
+only `worker/worker.js` and keeps the variables you set in the dashboard. From the command line, `npx wrangler deploy`
+in the repo root does the same.)
 
 ### Step 4: Point the app at your app and Worker
 Edit [`config.js`](config.js) in the repo root (the GitHub web editor is fine) and fill in the two public values:
@@ -146,13 +147,18 @@ Onshape only shows extensions from apps you're subscribed to.
    the Onshape App Store while signed in) and click **Subscribe** / **Get**. Grant the permissions when asked.
 
 ### Step 7: Use it
-1. Open any Part Studio. In the right-hand panel strip there's a new FDM-FEA icon. Click it.
-2. Click **Sign in to Onshape** and allow access (only the first time). If the sign-in page doesn't load inside
-   the panel, click **Sign in (pop-up)** instead.
-3. Choose the part and click **Load part**. If the part has an Onshape material assigned (PLA, PETG, ABS, ASA, Nylon,
-   PC, TPU), the matching filament is selected for you. Then continue from step 2 of the workflow above.
+Open any Part Studio and click the FDM-FEA icon in the right-hand panel strip. That's it. The panel connects to
+Onshape on its own (you already granted access when you subscribed), loads the first part of the current Part Studio,
+and remembers the connection for next time. Pick another part from the **Part** list if needed. Click **Reload part
+from Onshape** after you edit the part. If the part has an Onshape material assigned (PLA, PETG, ABS, ASA, Nylon, PC, TPU),
+the matching filament is selected for you. Then continue from step 2 of the workflow above.
+
+If the automatic connection ever fails, the panel shows **Sign in to Onshape** and **Sign in (pop-up)** buttons instead.
 
 **Troubleshooting**
+* *"Failed to fetch"* or *"Could not reach the sign-in Worker"*: open your Worker URL in a new tab. It should show
+  `{"ok":true,"version":2,…,"configured":true,"allowedOrigins":["https://raman995.github.io"]}`. If it shows "Hello World",
+  an older version without `"version":2`, or an error page, paste the latest `worker/worker.js` into the Worker again and click **Deploy**.
 * *"no OAuth client ID / worker URL in config.js"*: Step 4 isn't live yet. Wait for Pages to redeploy and refresh.
 * *"Origin not allowed"*: `ALLOWED_ORIGIN` must be exactly `https://raman995.github.io`.
 * *Sign-in fails with `invalid_grant` or a redirect error*: the Redirect URL in Step 2 must match
