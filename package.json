@@ -1,0 +1,14 @@
+{
+  "name": "3dstress",
+  "version": "1.0.0",
+  "description": "Layer-aware FEA for FDM 3D prints - Onshape extension + standalone web app",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/verify.mjs",
+    "samples": "node scripts/make-samples.mjs"
+  },
+  "engines": { "node": ">=18" },
+  "license": "MIT"
+}

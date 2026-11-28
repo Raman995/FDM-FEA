@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3DStress</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23233'/><path d='M6 24h20M6 20h20M6 16h20M6 12h20' stroke='%23f80' stroke-width='2'/></svg>">
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <header class="brand">
+      <div class="logo" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+      <div><h1>3DStress</h1><p>Layer-aware FEA for FDM prints</p></div>
+    </header>
+
+    <section class="card" id="sec-model">
+      <h2><span class="num">1</span>Part</h2>
+      <div id="onshape-box" hidden>
+        <div class="row"><label>Part Studio</label><select id="os-element"></select></div>
+        <div class="row"><label>Part</label><select id="os-part"></select></div>
+        <div class="row btns"><button id="os-load" class="primary">Load part from Onshape</button><button id="os-signin" hidden>Sign in to Onshape</button></div>
+      </div>
+      <div id="os-url-box" hidden>
+        <div class="row"><input id="os-url" placeholder="Paste an Onshape Part Studio URL"></div>
+        <div class="row btns"><button id="os-url-load">Load from URL</button></div>
+      </div>
+      <div class="row btns">
+        <label class="button" for="stl-file">Open STL…</label><input id="stl-file" type="file" accept=".stl" hidden>
+        <select id="sample"><option value="">Load a sample…</option>
+          <option value="cantilever-bar">Cantilever bar</option><option value="l-bracket">L-bracket</option>
+          <option value="shaft">Shaft (torsion)</option><option value="plate-with-hole">Plate with hole</option></select>
+      </div>
+      <div class="row"><label>STL units</label><select id="units"><option value="1">mm</option><option value="25.4">inch</option><option value="10">cm</option><option value="1000">m</option></select></div>
+      <p class="info" id="model-info">No part loaded.</p>
+    </section>
+
+    <section class="card" id="sec-print">
+      <h2><span class="num">2</span>Print settings</h2>
+      <div class="row"><label>Build direction<small>part axis pointing up off the bed</small></label>
+        <select id="build-dir"><option value="0,0,1">+Z up</option><option value="0,0,-1">−Z up</option><option value="1,0,0">+X up</option><option value="-1,0,0">−X up</option><option value="0,1,0">+Y up</option><option value="0,-1,0">−Y up</option><option value="custom">Custom vector</option></select></div>
+      <div class="row vec" id="build-custom" hidden><input type="number" step="any" value="0"><input type="number" step="any" value="0"><input type="number" step="any" value="1"></div>
+      <div class="grid2">
+        <div class="row"><label>Layer height <small>mm</small></label><input id="layer" type="number" step="0.02" value="0.2" min="0.04" max="1"></div>
+        <div class="row"><label>Line width <small>mm</small></label><input id="linew" type="number" step="0.05" value="0.45" min="0.2" max="2"></div>
+        <div class="row"><label>Walls <small>count</small></label><input id="walls" type="number" step="1" value="3" min="0" max="20"></div>
+        <div class="row"><label>Top/bottom <small>layers</small></label><input id="tb" type="number" step="1" value="5" min="0" max="50"></div>
+        <div class="row"><label>Infill <small>%</small></label><input id="infill" type="number" step="5" value="25" min="0" max="100"></div>
+        <div class="row"><label>Pattern</label><select id="pattern"></select></div>
+      </div>
+      <div class="row"><label>Layer adhesion<small>nozzle temp, cooling, enclosure, drying</small></label>
+        <select id="adhesion"><option value="0.7">Poor (cold / fan 100% / wet)</option><option value="0.85">Below average</option><option value="1" selected>Typical</option><option value="1.12">Good (hot, enclosure)</option><option value="1.25">Excellent (annealed / tuned)</option></select></div>
+      <label class="check"><input id="show-layers" type="checkbox" checked> Show layer lines on the model</label>
+    </section>
+
+    <section class="card" id="sec-mat">
+      <h2><span class="num">3</span>Material</h2>
+      <div class="row"><label>Filament</label><select id="material"></select></div>
+      <details><summary>Properties (editable)</summary>
+        <table class="props" id="props"></table>
+        <p class="hint">Values for 100% dense extrusion at 0.2 mm layers. Layer height and adhesion adjust the interlayer values automatically.</p>
+      </details>
+      <p class="info" id="eff-mat"></p>
+      <div class="row"><label>Failure criterion</label><select id="criterion"><option value="mode">Layer-aware, mode based (recommended)</option><option value="tsaihill">Tsai-Hill (transversely isotropic)</option></select></div>
+    </section>
+
+    <section class="card" id="sec-bc">
+      <h2><span class="num">4</span>Fixtures</h2>
+      <div id="fixtures" class="items"></div>
+      <div class="row btns"><select id="add-fixture"><option value="">+ Add fixture…</option><option value="fixed">Fixed (no motion)</option><option value="slider">Slider (no motion normal to face)</option><option value="axes">Fixed in chosen axes</option><option value="displacement">Prescribed displacement</option></select></div>
+      <h2><span class="num">5</span>Loads</h2>
+      <div id="loads" class="items"></div>
+      <div class="row btns"><select id="add-load"><option value="">+ Add load…</option>
+        <option value="force">Force: push / pull / any angle</option><option value="pressure">Pressure</option>
+        <option value="torque">Torque (twist)</option><option value="bending">Bending moment</option>
+        <option value="bearing">Bearing / pin load (holes)</option><option value="gravity">Gravity / acceleration</option></select></div>
+      <div class="row"><label>Pick mode</label><select id="pick-mode"><option value="smooth">Whole face (follows curves)</option><option value="planar">Planar region only</option><option value="facet">Single facet</option></select></div>
+      <p class="hint">Click “Pick” on an item, then click faces in the 3D view. Click a face again to remove it.</p>
+    </section>
+
+    <section class="card" id="sec-solve">
+      <h2><span class="num">6</span>Solve</h2>
+      <div class="row"><label>Mesh</label><select id="resolution"><option value="8000">Coarse (~8k elements)</option><option value="25000" selected>Medium (~25k)</option><option value="60000">Fine (~60k)</option><option value="150000">Very fine (~150k, slow)</option></select></div>
+      <div class="row btns"><button id="run" class="primary big">Run analysis</button><button id="orient">Compare orientations</button></div>
+      <div id="progress" hidden><div class="bar"><div></div></div><p></p></div>
+    </section>
+  </aside>
+
+  <main id="view">
+    <div id="canvas"></div>
+    <div id="overlay"></div>
+    <div id="pick-banner" hidden></div>
+    <div id="toolbar">
+      <button id="fit" title="Fit view">Fit</button>
+      <button id="theme" title="Toggle light/dark">Theme</button>
+    </div>
+    <div id="results" hidden>
+      <div class="res-head">
+        <select id="field"></select>
+        <label class="check"><input type="checkbox" id="voxel"> FE mesh</label>
+      </div>
+      <div class="row"><label>Deformation ×<span id="scale-val"></span></label><input type="range" id="scale" min="0" max="100" value="0"></div>
+      <div id="legend"><canvas width="240" height="14"></canvas><div class="ticks"></div><div class="unit"></div></div>
+      <div id="verdict"></div>
+      <table id="summary"></table>
+      <div id="probe"></div>
+      <div id="warnings"></div>
+      <div id="orient-table"></div>
+      <div class="row btns"><button id="exp-json">Export JSON</button><button id="exp-csv">Export CSV</button><button id="exp-png">Screenshot</button></div>
+    </div>
+  </main>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
