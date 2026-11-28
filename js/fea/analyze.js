@@ -2,7 +2,7 @@
 import { MATERIALS, effectiveMaterial } from './materials.js';
 import { meshVolume, buildRotation, voxelize, keepLargestComponent, buildMesh, bbox } from './geometry.js';
 import { applyBoundaryConditions } from './loads.js';
-import { solveStatic, recoverStress, evaluate } from './solver.js';
+import { solveStaticAsync, recoverStress, evaluate } from './solver.js';
 
 export function elementSizeFor(tris, targetElements) {
   const V = Math.abs(meshVolume(tris));
@@ -14,7 +14,7 @@ export function elementSizeFor(tris, targetElements) {
 
 // job: { tris: Float32Array, buildDir:[x,y,z], material: {...} or key, print:{...},
 //        criterion, fixtures:[], loads:[], elementSize?, targetElements? }
-export function runAnalysis(job, onProgress = () => {}) {
+export async function runAnalysis(job, onProgress = () => {}) {
   const t0 = Date.now();
   const tris = job.tris;
   const base = typeof job.material === 'string' ? MATERIALS[job.material] : job.material;
@@ -38,10 +38,13 @@ export function runAnalysis(job, onProgress = () => {}) {
   warnings.push(...bc.warnings);
   if (!bc.fixedNodeCount) throw new Error('Add at least one fixture so the part cannot fly away.');
   onProgress({ stage: 'Solving', pct: 10 });
-  const sol = solveStatic(mesh, bc, mat, {
-    tol: job.tol,
-    onProgress: p => onProgress({ stage: `Solving: iteration ${p.iter}, residual ${p.residual.toExponential(1)}`, pct: 10 + 80 * Math.min(1, Math.log10(1 / Math.max(p.residual, 1e-12)) / 7) }),
+  const tSolve = Date.now();
+  const sol = await solveStaticAsync(mesh, bc, mat, {
+    tol: job.tol, preconditioner: job.preconditioner, gpu: job.gpu,
+    onProgress: p => onProgress({ stage: `Solving${p.gpu ? ' on the GPU' : ''}: iteration ${p.iter}, residual ${p.residual.toExponential(1)}`, pct: 10 + 80 * Math.min(1, Math.log10(1 / Math.max(p.residual, 1e-12)) / 7) }),
   });
+  const solveMs = Date.now() - tSolve;
+  if (sol.gpuError) warnings.push(`The GPU solver could not run (${sol.gpuError}), so the CPU solver was used.`);
   if (!sol.converged) warnings.push(`Solver stopped after ${sol.iterations} iterations (residual ${sol.residual.toExponential(1)}). The part may be under-constrained (free to slide or rotate).`);
   onProgress({ stage: 'Recovering stresses', pct: 92 });
   const stress = recoverStress(mesh, sol.u, sol.ops);
@@ -67,7 +70,7 @@ export function runAnalysis(job, onProgress = () => {}) {
     },
     pos, disp, fields: ev.fields, summary: {
       ...ev.summary, applied, reaction, iterations: sol.iterations, residual: sol.residual, converged: sol.converged,
-      elements: mesh.ne, nodes: nn, elementSize: s, massGrams: mass, timeMs: Date.now() - t0,
+      elements: mesh.ne, nodes: nn, elementSize: s, solver: sol.solver, solveMs, gpuError: sol.gpuError, gpuIterations: sol.gpuIterations, gpuResidual: sol.gpuResidual, gpuMs: sol.gpuMs, massGrams: mass, timeMs: Date.now() - t0,
       material: { label: base.label, Exy: mat.Exy, Ez: mat.Ez, Xt: mat.Xt, Xc: mat.Xc, Zt: mat.Zt, Zc: mat.Zc, Sz: mat.Sz, layerFactor: mat.layerFactor },
     }, warnings,
   };

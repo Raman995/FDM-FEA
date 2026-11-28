@@ -105,6 +105,8 @@
     <section class="card" id="sec-solve">
       <h2><span class="num">6</span>Solve</h2>
       <div class="row"><label>Mesh</label><select id="resolution"><option value="8000">Coarse (~8k elements)</option><option value="25000" selected>Medium (~25k)</option><option value="60000">Fine (~60k)</option><option value="150000">Very fine (~150k, slow)</option></select></div>
+      <label class="check" id="gpu-row"><input id="use-gpu" type="checkbox" checked> Use the graphics card (WebGPU) when available</label>
+      <p class="hint" id="gpu-info"></p>
       <div class="row btns"><button id="run" class="primary big">Run analysis</button><button id="orient">Compare orientations</button></div>
       <div id="progress" hidden><div class="bar"><div></div></div><p></p></div>
     </section>

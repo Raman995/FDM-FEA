@@ -199,7 +199,24 @@ largest connected body is kept. The element size comes from the chosen mesh dens
 The elements use **Wilson–Taylor incompatible modes**, condensed out at element level. This removes the
 shear locking of plain bricks, so bending is accurate with only 2–3 elements through a wall (see the cantilever check
 in §5). Every element is the same cube, so the whole mesh shares a single 24×24 stiffness matrix scaled per
-element. The system is solved matrix-free with Jacobi-preconditioned conjugate gradients in a Web Worker.
+element. The system is solved matrix-free with conjugate gradients in a Web Worker, preconditioned by
+**geometric multigrid**:
+
+* Each coarser level merges 2×2×2 cells. Its element matrices are Galerkin products PᵀKP of the children with
+  trilinear interpolation, so infill/shell stiffness differences, partly filled cells, fixed faces and sliders
+  are carried down exactly. Identical coarse cells (uniform infill) share one matrix, so interiors cost almost nothing.
+* Chebyshev smoothing (degree 2) on each level, and a dense Cholesky solve on the coarsest (≤ 800 unknowns).
+* Typically 10–25 iterations whatever the mesh size, instead of hundreds to thousands with plain Jacobi:
+  about 9–11× faster on 40k–60k element parts on the CPU, more on finer meshes.
+
+**GPU (WebGPU).** When the browser supports WebGPU (current Chrome and Edge; Safari and Firefox are adding it),
+the same multigrid-preconditioned CG runs on the graphics card in single precision. Matrix-vector products are
+node-centric gathers over each node's elements, so no floating-point atomics are needed. The CPU keeps the solution
+in double precision and refines it: it computes the true residual, the GPU solves for a correction, and so on until the
+residual is below 10⁻⁷. The result is the same as the CPU answer to about 10⁻⁷. If WebGPU is missing, fails, or is only
+a software emulation, the CPU solver runs instead (the summary's *Solver* row says which one ran). Turn it off with
+**Use the graphics card** in step 6. To compare both on your machine, open `test/gpu-check.html`
+(https://raman995.github.io/FDM-FEA/test/gpu-check.html).
 
 Stresses are recovered at element corners (including the incompatible modes) and averaged at nodes. For the
 smooth CAD-surface display they are interpolated trilinearly onto a refined copy of the STL. Tick **FE mesh** in the results panel to
@@ -292,6 +309,7 @@ artificial stress singularities. The value at the fixture is still listed in the
 | Same bar printed flat (load along layers): SF | 5.50 | Xt/σ = 55/10 |
 | Ø10 shaft in torsion, shear at r = 4.75 mm | 4.73 MPa | 4.84 MPa (voxelised circle), −2.3% |
 | Self-weight reaction of a 20 mm PLA cube | 0.0973 N | ρ·V·g |
+| Multigrid vs plain Jacobi CG (infill, slider, angled load) | identical to 0.01% | same linear system |
 
 Reactions balance the applied loads to machine precision in every run. The *Applied load* and *Reaction* rows in the
 results table let you check this for your own models.
@@ -315,7 +333,9 @@ js/fea/                 solver (pure ES modules, run in a Web Worker or in Node)
   geometry.js           STL parsing, build-frame rotation, voxelisation, mesh + shell fractions
   hex8.js               incompatible-mode hexahedron, stress recovery operators
   loads.js              maps face selections to nodal forces / constraints
-  solver.js             matrix-free PCG, stress recovery, failure criteria, summary
+  solver.js             matrix-free PCG (CPU, and GPU with mixed-precision refinement), stress recovery, failure criteria
+  multigrid.js          geometric multigrid hierarchy, Chebyshev smoother, V-cycle preconditioner
+  gpu.js                WebGPU kernels: multigrid-preconditioned CG on the graphics card
   analyze.js            end-to-end pipeline
   worker.js             Web Worker wrapper (+ orientation study)
   shapes.js             primitive generators for samples/tests
@@ -324,6 +344,7 @@ worker/worker.js        Cloudflare Worker: OAuth token exchange + read-only Onsh
 worker/wrangler.toml    optional CLI deployment config for the Worker
 server.js               optional local static server (`npm start`)
 test/verify.mjs         analytical verification suite (`npm test`)
+test/gpu-check.html     compares the GPU and CPU solvers in your browser
 ```
 
 ### Worker routes

@@ -2,8 +2,9 @@
 // and layer-aware failure evaluation.
 import { buildHexOperators } from './hex8.js';
 import { stiffnessMatrix } from './materials.js';
+import { buildMultigrid } from './multigrid.js';
 
-export function solveStatic(mesh, bc, mat, opts = {}) {
+function setupSolve(mesh, bc, mat, opts) {
   const { ne, nn, conn, alphaE } = mesh;
   const s = mesh.grid.s;
   const C = stiffnessMatrix(mat);
@@ -48,16 +49,38 @@ export function solveStatic(mesh, bc, mat, opts = {}) {
   if (hasPres) matvec(u, tmp);
   for (let i = 0; i < ndof; i++) b[i] = fixedDof[i] ? 0 : F[i] - (hasPres ? tmp[i] : 0);
 
+  // Preconditioner: geometric multigrid V-cycle (default), or plain Jacobi for tiny meshes / on request.
+  const useMG = (opts.preconditioner ?? 'multigrid') === 'multigrid' && ne >= (opts.mgMinElements ?? 500);
+  let mg = null;
+  if (useMG) {
+    try { mg = buildMultigrid({ mesh, K0, fixedDof, penalties, kpen }, opts.multigrid); }
+    catch (err) { mg = null; }
+  }
+  const prec = mg ? (rv, zv) => mg.precondition(rv, zv) : (rv, zv) => { for (let i = 0; i < ndof; i++) zv[i] = Minv[i] * rv[i]; };
+
+  return { mesh, ne, nn, ndof, K0, kpen, F, fixedDof, uPres, penalties, matvec, Minv, mg, prec, b, u, tmp, ops };
+}
+
+function pcg(S, opts, x0) {
+  const { ne, nn, ndof, F, fixedDof, penalties, matvec, mg, prec, b, u, tmp, ops } = S;
   const x = new Float64Array(ndof), r = Float64Array.from(b), z = new Float64Array(ndof), p = new Float64Array(ndof), q = new Float64Array(ndof);
+  if (x0) { // warm start (e.g. from the GPU solve)
+    for (let i = 0; i < ndof; i++) x[i] = fixedDof[i] ? 0 : x0[i];
+    matvec(x, tmp);
+    for (let i = 0; i < ndof; i++) r[i] = fixedDof[i] ? 0 : b[i] - tmp[i];
+  }
   let bnorm = 0; for (let i = 0; i < ndof; i++) bnorm += b[i] * b[i]; bnorm = Math.sqrt(bnorm);
   const tol = opts.tol ?? 1e-7, maxIt = opts.maxIter ?? Math.max(2000, 20 * Math.cbrt(ne) * 30);
   let it = 0, rel = 0, converged = bnorm === 0;
   if (!converged) {
-    for (let i = 0; i < ndof; i++) { z[i] = Minv[i] * r[i]; p[i] = z[i]; }
+    prec(r, z);
+    for (let i = 0; i < ndof; i++) p[i] = z[i];
     let rz = 0; for (let i = 0; i < ndof; i++) rz += r[i] * z[i];
+    rel = Math.sqrt(r.reduce((a, v) => a + v * v, 0)) / bnorm;
+    if (rel < tol) { converged = true; it = 0; }
     const onProgress = opts.onProgress || (() => {});
     let lastReport = 0;
-    for (it = 1; it <= maxIt; it++) {
+    for (it = converged ? 0 : 1; !converged && it <= maxIt; it++) {
       matvec(p, q);
       for (let i = 0; i < ndof; i++) if (fixedDof[i]) q[i] = 0;
       let pq = 0; for (let i = 0; i < ndof; i++) pq += p[i] * q[i];
@@ -66,9 +89,10 @@ export function solveStatic(mesh, bc, mat, opts = {}) {
       let rr = 0;
       for (let i = 0; i < ndof; i++) { x[i] += al * p[i]; r[i] -= al * q[i]; rr += r[i] * r[i]; }
       rel = Math.sqrt(rr) / bnorm;
-      if (it - lastReport >= 25) { onProgress({ iter: it, residual: rel }); lastReport = it; }
+      if (it - lastReport >= (mg ? 1 : 25)) { onProgress({ iter: it, residual: rel }); lastReport = it; }
       if (rel < tol) { converged = true; break; }
-      let rzn = 0; for (let i = 0; i < ndof; i++) { z[i] = Minv[i] * r[i]; rzn += r[i] * z[i]; }
+      prec(r, z);
+      let rzn = 0; for (let i = 0; i < ndof; i++) rzn += r[i] * z[i];
       const be = rzn / rz; rz = rzn;
       for (let i = 0; i < ndof; i++) p[i] = z[i] + be * p[i];
     }
@@ -85,7 +109,54 @@ export function solveStatic(mesh, bc, mat, opts = {}) {
       if (fixedDof[d] || pen[n]) reaction[k] += tmp[d] - F[d];
     }
   }
-  return { u, iterations: it, residual: rel, converged, ops, reaction };
+  return { u, iterations: it, residual: rel, converged, ops, reaction, solver: mg ? `multigrid (${mg.levels.length} levels)` : 'Jacobi' };
+}
+
+
+// CPU solve (Node, tests, and browsers without WebGPU).
+export function solveStatic(mesh, bc, mat, opts = {}) {
+  const S = setupSolve(mesh, bc, mat, opts);
+  return pcg(S, opts, opts.x0);
+}
+
+// Solve on the GPU (WebGPU, single precision, multigrid-preconditioned CG), then polish the
+// result to full double precision on the CPU with a few MG-PCG iterations. Falls back to the
+// CPU solver when WebGPU is missing or fails.
+export async function solveStaticAsync(mesh, bc, mat, opts = {}) {
+  const S = setupSolve(mesh, bc, mat, opts);
+  let gpuInfo = null;
+  if (opts.gpu && S.mg && typeof navigator !== 'undefined' && navigator.gpu) {
+    let solver = null;
+    try {
+      const { createGpuSolver } = await import('./gpu.js');
+      const t = Date.now();
+      solver = await createGpuSolver(S);
+      if (solver) {
+        // Mixed-precision iterative refinement: the GPU solves for a correction in single
+        // precision, the CPU keeps the solution and computes the true residual in double.
+        const { ndof, b, fixedDof, matvec } = S, tol = opts.tol ?? 1e-7;
+        const x = new Float64Array(ndof), r = Float64Array.from(b), Ax = new Float64Array(ndof);
+        let bnorm = 0; for (let i = 0; i < ndof; i++) bnorm += b[i] * b[i]; bnorm = Math.sqrt(bnorm);
+        let rel = 1, its = 0;
+        for (let outer = 0; outer < 8 && rel > tol && bnorm > 0; outer++) {
+          const g = await solver.solve(r, 1e-2, p => opts.onProgress?.({ ...p, iter: its + p.iter, residual: rel * p.residual }));
+          its += g.iterations;
+          for (let i = 0; i < ndof; i++) if (!fixedDof[i]) x[i] += g.x[i];
+          matvec(x, Ax);
+          let rr = 0; for (let i = 0; i < ndof; i++) { r[i] = fixedDof[i] ? 0 : b[i] - Ax[i]; rr += r[i] * r[i]; }
+          const relN = Math.sqrt(rr) / bnorm;
+          if (!(relN < 0.5 * rel)) { rel = Math.min(rel, relN); break; } // no longer improving
+          rel = relN;
+        }
+        gpuInfo = { x, iterations: its, residual: rel, ms: Date.now() - t, adapter: solver.adapter };
+      }
+    } catch (err) { gpuInfo = { error: String(err.message || err) }; }
+    finally { solver?.destroy(); }
+  }
+  const res = pcg(S, opts, gpuInfo?.x);
+  if (gpuInfo?.x) { res.solver = `GPU (${gpuInfo.adapter}) + ` + res.solver; res.gpuIterations = gpuInfo.iterations; res.gpuMs = gpuInfo.ms; res.gpuResidual = gpuInfo.residual; }
+  else if (gpuInfo?.error) res.gpuError = gpuInfo.error;
+  return res;
 }
 
 // Nodal-averaged stress tensors (from element-corner stresses) and strength factors.

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solver check</title>
+<style>
+  :root { --bg: #f6f7f9; --fg: #1d2330; --muted: #5d6778; --ok: #137333; --bad: #c5221f; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #16191e; --fg: #e6e9ef; --muted: #9aa3b2; --ok: #81c995; --bad: #f28b82; } }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; }
+  table { border-collapse: collapse; margin-top: 12px; } td, th { padding: 4px 10px; border-bottom: 1px solid #8884; text-align: left; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } small { color: var(--muted); }
+</style>
+</head>
+<body>
+<h1 style="font-size:18px">FDM-FEA solver check</h1>
+<p><small>Solves the L-bracket sample on the CPU (multigrid) and on your graphics card (WebGPU), and compares the answers.</small></p>
+<label>Mesh <select id="n"><option value="8000">~8k elements</option><option value="25000" selected>~25k</option><option value="60000">~60k</option><option value="150000">~150k</option></select></label>
+<button id="go">Run</button>
+<div id="out"></div>
+<script type="module">
+import { runAnalysis } from '../js/fea/analyze.js';
+import { parseSTL } from '../js/fea/geometry.js';
+const out = document.getElementById('out');
+document.getElementById('go').onclick = async () => {
+  out.innerHTML = navigator.gpu ? 'Running…' : '<p class="bad">This browser has no WebGPU: only the CPU solver can run.</p>';
+  const tris = new Float32Array(parseSTL(await (await fetch('../samples/l-bracket.stl')).arrayBuffer()));
+  const where = pred => { const o = []; for (let t = 0; t < tris.length / 9; t++) { let ok = true; for (let v = 0; v < 3; v++) if (!pred(tris[t * 9 + 3 * v], tris[t * 9 + 3 * v + 1], tris[t * 9 + 3 * v + 2])) ok = false; if (ok) o.push(t); } return o; };
+  const job = { tris, material: 'PETG', print: { layerHeight: 0.2, lineWidth: 0.45, walls: 3, topBottomLayers: 5, infill: 0.25, pattern: 'gyroid', adhesion: 1 },
+    buildDir: [0, 0, 1], targetElements: +document.getElementById('n').value,
+    fixtures: [{ type: 'fixed', faces: where((x, y, z) => Math.abs(z) < 1e-4) }],
+    loads: [{ type: 'force', faces: where((x, y, z) => Math.abs(z - 60) < 1e-4), dirMode: 'vector', dir: [1, 0, 0], magnitude: 25 }] };
+  const rows = [];
+  for (const gpu of navigator.gpu ? [false, true] : [false]) {
+    const t = performance.now(); const r = await runAnalysis({ ...job, gpu }); const s = r.summary;
+    rows.push({ gpu, total: performance.now() - t, s, warn: r.warnings.join(' ') });
+  }
+  const f = (v, d = 4) => (+v).toPrecision(d);
+  let html = `<table><tr><th></th><th>Solver</th><th>Solve time</th><th>Max displacement</th><th>Min SF</th></tr>` +
+    rows.map(r => `<tr><td>${r.gpu ? 'GPU' : 'CPU'}</td><td>${r.s.solver}${r.warn ? `<br><small>${r.warn}</small>` : ''}</td><td>${(r.s.solveMs / 1000).toFixed(2)} s</td><td>${f(r.s.displacement.value, 6)} mm</td><td>${f(r.s.SF.value, 6)}</td></tr>`).join('') + '</table>';
+  if (rows.length === 2) {
+    const d = Math.abs(rows[1].s.displacement.value / rows[0].s.displacement.value - 1);
+    const used = /GPU/.test(rows[1].s.solver);
+    html += `<p class="${used && d < 1e-5 ? 'ok' : 'bad'}">${used ? `GPU and CPU agree to ${(d * 100).toExponential(1)}%. GPU solve is ${(rows[0].s.solveMs / rows[1].s.solveMs).toFixed(1)}× the CPU speed (${rows[0].s.elements.toLocaleString()} elements).` : 'The GPU solver did not run; see the message above.'}</p>`;
+  }
+  out.innerHTML = html;
+};
+</script>
+</body>
+</html>
