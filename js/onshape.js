@@ -27,7 +27,8 @@ export class Onshape {
     });
     $('os-signout').addEventListener('click', () => { signOut(); this.start(); });
     $('os-load').addEventListener('click', () => this.loadSelected());
-    $('os-element').addEventListener('change', () => this.listParts().catch(err => this.fail(err)));
+    $('os-part').addEventListener('change', () => this.loadSelected());
+    $('os-element').addEventListener('change', () => this.listParts().then(() => this.loadSelected()).catch(err => this.fail(err)));
     $('os-url-load').addEventListener('click', () => this.loadFromUrl());
     this.start();
   }
@@ -59,11 +60,24 @@ export class Onshape {
       this.onStatus('<span style="color:var(--warn)">Running inside Onshape, but this copy of the app has no OAuth client ID / worker URL in config.js. See the README, "Run it inside Onshape".</span>');
       return;
     }
-    if (this.inOnshape && !authed) { this.onStatus('Sign in to Onshape to load the part from this document.'); return; }
-    if (this.inOnshape && authed) this.listElements();
+    if (this.inOnshape && !authed) {
+      // Sign in automatically. The user already granted access when subscribing to the app,
+      // so Onshape's authorize page redirects straight back without asking anything.
+      // A short-lived flag prevents a redirect loop if that ever fails; then the button is shown.
+      let last = 0; try { last = +sessionStorage.getItem('fdmfea-auto-signin') || 0; } catch {}
+      if (Date.now() - last > 2 * 60 * 1000) {
+        try { sessionStorage.setItem('fdmfea-auto-signin', String(Date.now())); } catch {}
+        this.onStatus('Connecting to Onshape…');
+        signInHere();
+        return;
+      }
+      this.onStatus('Automatic connection to Onshape did not complete. Click “Sign in to Onshape” to try again.');
+      return;
+    }
+    if (this.inOnshape && authed) { try { sessionStorage.removeItem('fdmfea-auto-signin'); } catch {} this.listElements(true); }
   }
 
-  async listElements() {
+  async listElements(autoLoad = false) {
     const { documentId, wvm, wvmid, elementId } = this.ctx;
     this.onStatus('Reading Part Studios from Onshape…');
     try {
@@ -73,6 +87,7 @@ export class Onshape {
       if (els.some(e => e.id === elementId)) sel.value = elementId;
       $('os-picker').hidden = false;
       await this.listParts();
+      if (autoLoad && this.parts?.length) await this.loadSelected();
     } catch (err) { this.fail(err); }
   }
   async listParts() {
@@ -85,7 +100,7 @@ export class Onshape {
     const sel = $('os-part'); sel.innerHTML = '';
     for (const p of parts) sel.add(new Option(p.name + (p.material ? ` (${p.material})` : ''), p.partId));
     if (parts.length > 1) sel.add(new Option('All parts (merged)', ''));
-    this.onStatus(parts.length ? `${parts.length} part(s) found. Choose one and click “Load part”.` : 'No solid parts in this Part Studio.');
+    this.onStatus(parts.length ? `${parts.length} part(s) found.` : 'No solid parts in this Part Studio.');
   }
   async loadSelected() {
     const { documentId, wvm, wvmid } = this.ctx;

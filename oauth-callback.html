@@ -13,13 +13,18 @@
 </style>
 </head>
 <body>
-<p id="msg">Signing in to Onshape…</p>
+<div style="max-width:560px"><p id="msg">Signing in to Onshape…</p></div>
 <script src="config.js"></script>
 <script type="module">
   import { handleCallback } from './js/auth.js';
   const msg = document.getElementById('msg');
   handleCallback().then(t => { msg.textContent = t; })
-    .catch(e => { msg.className = 'err'; msg.textContent = e.message; });
+    .catch(e => {
+      msg.className = 'err'; msg.textContent = e.message;
+      let back = './'; try { back = sessionStorage.getItem('fdmfea-oauth-return') || back; } catch {}
+      const a = document.createElement('a'); a.href = back; a.textContent = 'Back to FDM-FEA'; a.style.display = 'inline-block'; a.style.marginTop = '12px';
+      msg.after(a);
+    });
 </script>
 </body>
 </html>

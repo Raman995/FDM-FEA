@@ -1,0 +1,29 @@
+FDM-FEA - suggested App Store entry fields
+==========================================
+
+Type:         Integrated Cloud App
+Category:     Simulation (or the closest analysis/simulation category in the list)
+Support URL:  https://github.com/Raman995/FDM-FEA/issues
+Version:      1.0.0
+Vendor:       your name (or "FDM-FEA (open source)")
+Support Email: your own email address
+
+Images
+  Summary image:  summary-700x394.png
+  Hero image:     hero-1740x662.png
+  Screenshots:    screenshot-1-safety-factor.png, screenshot-2-layer-peel.png,
+                  screenshot-3-orientation.png, screenshot-4-pin-load.png
+
+Description (paste as-is; uses only the allowed HTML tags):
+
+<p><b>FDM-FEA</b> is stress analysis for parts you are going to 3D print. Ordinary FEA treats a part as one solid, uniform block. A printed part is built from bonded layers, and the bond between layers is often only 30-60% as strong as the plastic itself. FDM-FEA models that, so it can tell you whether your part will break <i>through</i> the plastic or <i>between</i> the layers.</p>
+<p><b>What it takes into account</b></p>
+<ul>
+<li>Build direction: which way the part sits on the print bed (any axis or angle)</li>
+<li>Layer height, line width and layer adhesion quality</li>
+<li>Walls, top/bottom layers, infill percentage and pattern</li>
+<li>11 filament presets (PLA, PLA+, PETG, ABS, ASA, PC, Nylon, PLA-CF, PETG-CF, PA-CF, TPU), all editable</li>
+</ul>
+<p><b>Loads and supports</b>: push, pull or a force at any angle, pressure, torque (twist), bending moment, pin/bearing loads in holes and gravity. Supports can be fixed, sliding, locked in chosen axes, or a set displacement. Pick faces by clicking them on the model.</p>
+<p><b>Results</b>: colour stress maps on the deformed part, a pass/fail verdict with the failure mode, interlayer peel and shear stress, a safety factor compared with what ordinary FEA would report, a point probe, and an orientation study that compares Z-up, X-up and Y-up builds. You can export results to CSV, JSON or PNG.</p>
+<p>Everything runs in your browser. It's free and open source: <a href="https://github.com/Raman995/FDM-FEA">github.com/Raman995/FDM-FEA</a>. Material values are typical published data, so for critical parts, test a few printed bars and enter your own values.</p>

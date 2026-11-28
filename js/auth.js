@@ -41,8 +41,19 @@ export function signInPopup() {
   });
 }
 
+// fetch() that turns a bare network/CORS failure into an explanation the user can act on.
+export async function workerFetch(path, init) {
+  const url = workerUrl() + path;
+  try { return await fetch(url, init); }
+  catch (err) {
+    throw new Error(`Could not reach the sign-in Worker (${err.message}). Open ${workerUrl()}/ in a new browser tab: it should show {"ok":true, "version":2, …}. ` +
+      `If it shows "Hello World" or an error page, paste worker/worker.js into the Worker again and click Deploy. ` +
+      `If it loads, check that ALLOWED_ORIGIN is ${location.origin} and that workerUrl in config.js is exactly the Worker URL.`);
+  }
+}
+
 async function tokenRequest(body) {
-  const r = await fetch(`${workerUrl()}/token`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const r = await workerFetch('/token', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const text = await r.text();
   let t; try { t = JSON.parse(text); } catch { t = { error: text }; }
   if (!r.ok || !t.access_token) throw new Error(`Onshape sign-in failed (${r.status}): ${t.error_description || t.error || text}`.slice(0, 300));
@@ -71,9 +82,9 @@ async function accessToken(forceRefresh = false) {
 export async function apiGet(path, binary = false) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const token = await accessToken(attempt > 0);
-    const r = await fetch(workerUrl() + path, { headers: { Authorization: `Bearer ${token}` } });
+    const r = await workerFetch(path, { headers: { Authorization: `Bearer ${token}` } });
     if (r.status === 401 && attempt === 0) continue;
-    if (!r.ok) { const txt = await r.text(); throw new Error(`Onshape ${r.status}: ${txt.slice(0, 200)}`); }
+    if (!r.ok) { const txt = await r.text(); let m = txt; try { m = JSON.parse(txt).error || txt; } catch {} throw new Error(`Onshape ${r.status}: ${String(m).slice(0, 300)}`); }
     return binary ? r.arrayBuffer() : r.json();
   }
 }

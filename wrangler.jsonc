@@ -1,0 +1,11 @@
+// Cloudflare Worker config, used when the Worker is connected to this GitHub repo
+// (Workers Builds) or deployed with `npx wrangler deploy` from the repo root.
+// It deploys ONLY the sign-in relay in worker/worker.js, not the web app.
+// keep_vars: deploys keep the variables and secrets you set in the Cloudflare dashboard
+// (ONSHAPE_CLIENT_ID, ONSHAPE_CLIENT_SECRET, ALLOWED_ORIGIN) instead of wiping them.
+{
+  "name": "fdm-fea-auth",
+  "main": "worker/worker.js",
+  "compatibility_date": "2024-09-23",
+  "keep_vars": true
+}
