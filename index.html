@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>3DStress</title>
+<title>FDM-FEA</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23233'/><path d='M6 24h20M6 20h20M6 16h20M6 12h20' stroke='%23f80' stroke-width='2'/></svg>">
 <link rel="stylesheet" href="css/style.css">
 <script type="importmap">
@@ -18,15 +18,21 @@
   <aside id="sidebar">
     <header class="brand">
       <div class="logo" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
-      <div><h1>3DStress</h1><p>Layer-aware FEA for FDM prints</p></div>
+      <div><h1>FDM-FEA</h1><p>Layer-aware FEA for FDM prints</p></div>
     </header>
 
     <section class="card" id="sec-model">
       <h2><span class="num">1</span>Part</h2>
       <div id="onshape-box" hidden>
-        <div class="row"><label>Part Studio</label><select id="os-element"></select></div>
-        <div class="row"><label>Part</label><select id="os-part"></select></div>
-        <div class="row btns"><button id="os-load" class="primary">Load part from Onshape</button><button id="os-signin" hidden>Sign in to Onshape</button></div>
+        <div id="os-auth" hidden>
+          <div class="row btns"><button id="os-signin" class="primary">Sign in to Onshape</button><button id="os-signin-popup" title="Use this if the sign-in page does not load inside the panel">Sign in (pop-up)</button></div>
+        </div>
+        <div id="os-picker" hidden>
+          <div class="row"><label>Part Studio</label><select id="os-element"></select></div>
+          <div class="row"><label>Part</label><select id="os-part"></select></div>
+          <div class="row btns"><button id="os-load" class="primary">Load part</button></div>
+        </div>
+        <div class="row btns"><button id="os-signout" hidden>Sign out of Onshape</button></div>
       </div>
       <div id="os-url-box" hidden>
         <div class="row"><input id="os-url" placeholder="Paste an Onshape Part Studio URL"></div>
@@ -117,6 +123,7 @@
     </div>
   </main>
 </div>
+<script src="config.js"></script>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

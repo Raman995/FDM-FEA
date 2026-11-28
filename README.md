@@ -1,30 +1,34 @@
-# 3DStress: layer-aware FEA for FDM 3D prints
+# FDM-FEA: layer-aware stress analysis for 3D-printed parts
 
-3DStress is a finite-element stress analysis tool for parts that will be **FDM / FFF 3D printed**.
-It runs as an **Onshape extension** (inside a Part Studio) or as a **standalone web app** (open any STL).
+FDM-FEA is a finite-element stress analysis tool for parts that will be **FDM / FFF 3D printed**. It runs
+**inside Onshape as a panel in your Part Studio** (like the VEX parts library), and it also works as a
+**standalone web page** where you open any STL. Everything runs in your browser, so it is free to host:
+the app is static files on GitHub Pages, and a tiny free Cloudflare Worker handles Onshape sign-in.
+
+Live app: **https://raman995.github.io/FDM-FEA/**
 
 Ordinary FEA treats a part as one uniform, continuous solid. A printed part isn't like that. It's
 built from bonded layers. The bond between layers (layer adhesion) is often only **30–60%** as strong as
 the extruded plastic itself, the part is less stiff across the layers than along them, and the
-inside is mostly infill with only a few solid walls around it. 3DStress models all of this:
+inside is mostly infill with only a few solid walls around it. FDM-FEA models all of this:
 
 * **Transversely isotropic material** in the print's *build frame*: different stiffness and strength
   along the layers (XY) and across them (Z).
-* **Build direction**: choose which part axis points up off the bed (±X/±Y/±Z or any vector). The mesh
-  is generated *in the build frame*, so element layers line up with print layers and the stresses across the
+* **Build direction**: choose which part axis points up off the bed (±X/±Y/±Z or any vector). The mesh is
+  generated in the build frame, so element layers line up with print layers and the stresses across the
   layers (peel σz, interlayer shear τz) come out directly.
-* **Layer height & line width** change the interlayer bond strength. **Adhesion quality** covers
-  nozzle temperature, cooling, enclosure and wet filament.
+* **Layer height & line width** change the interlayer bond strength. **Adhesion quality** covers nozzle
+  temperature, cooling, enclosure and wet filament.
 * **Walls, top/bottom skins, infill % and pattern**: each element gets an effective stiffness and strength
   from how much of it is solid shell and how much is infill.
-* **Loads at any angle**: force (push, pull or any direction, entered as a vector or as azimuth and elevation), pressure
-  (+push / −suction), torque (twist), bending moment, bearing/pin load on holes, gravity/acceleration.
-  All loads are applied together.
+* **Loads at any angle**: force (push, pull or any direction, entered as a vector or as azimuth and
+  elevation), pressure (+push / −suction), torque (twist), bending moment, bearing/pin load on holes,
+  gravity/acceleration. All loads are applied together.
 * **Fixtures**: fixed, slider (no motion normal to the face), fixed in selected axes, prescribed displacement.
 * **Results**: colour contours on the deformed 3D model (safety factor, von Mises, interlayer peel σz,
-  interlayer shear, delamination index, in-layer index, principal stresses, displacement, plus an "isotropic
-  FEA" safety factor to compare against). Also a numeric summary with locations, an equilibrium check, a point probe,
-  an **orientation study** that compares Z-up, X-up and Y-up builds, and JSON/CSV/PNG export.
+  interlayer shear, delamination index, in-layer index, principal stresses, displacement, plus an
+  "isotropic FEA" safety factor to compare against). Also a numeric summary with locations, an equilibrium
+  check, a point probe, an **orientation study** that compares Z-up, X-up and Y-up builds, and JSON/CSV/PNG export.
 
 ![workflow](docs/workflow.png)
 
@@ -32,14 +36,7 @@ inside is mostly infill with only a few solid walls around it. 3DStress models a
 
 ## 1. Quick start (no Onshape account needed)
 
-Requirements: **Node.js 18 or newer** (https://nodejs.org). There are no npm packages to install.
-
-```bash
-cd 3DStress
-npm start            # same as: node server.js
-```
-
-Open http://localhost:3000. Pick **Load a sample… → L-bracket** and click **Run analysis**.
+Open **https://raman995.github.io/FDM-FEA/**, pick **Load a sample… → L-bracket** and click **Run analysis**.
 
 * The L-bracket sample is bolted down by its foot and pushed sideways at the top. Printed upright (+Z up),
   the bending pulls the layers apart at the root of the upright leg, so the result says *layer separation*.
@@ -47,61 +44,125 @@ Open http://localhost:3000. Pick **Load a sample… → L-bracket** and click **
 * To analyse your own part: **Open STL…** (set *STL units* if it was exported in inches).
 
 Workflow: **1 Part → 2 Print settings → 3 Material → 4 Fixtures → 5 Loads → 6 Solve.**
-To pick faces, click **Pick** on a fixture or load and then click faces in the 3D view. *Whole face*
-mode follows curved faces such as holes and fillets. Click a face again to remove it. Use the mouse to orbit,
-pan and zoom.
+To pick faces, click **Pick** on a fixture or load and then click faces in the 3D view. *Whole face* mode
+follows curved faces such as holes and fillets. Click a face again to remove it.
 
-Run the solver verification suite with `npm test` (see §5).
+To run it on your own computer instead: install Node.js 18+, then `npm start` and open http://localhost:3000.
+`npm test` runs the solver verification suite (§5).
 
 ---
 
-## 2. Onshape setup
+## 2. Run it inside Onshape (free)
 
-The server proxies the Onshape REST API so your credentials never reach the browser. It exports the
-chosen part as an STL (in mm) and loads it.
+How the pieces fit together:
 
-### Option A: API keys (personal use, quickest)
+```
+Onshape Part Studio ── right panel (iframe) ──> GitHub Pages: index.html + solver (runs in your browser)
+                                                    │  sign-in code, API calls
+                                                    ▼
+                                       Cloudflare Worker (free) ── holds the client secret ──> Onshape OAuth + REST API
+```
 
-1. Go to https://dev-portal.onshape.com/keys and create an API key with *read* access.
-2. Copy `.env.example` to `.env` and fill in `ONSHAPE_ACCESS_KEY` and `ONSHAPE_SECRET_KEY`.
-3. Run `npm start`, open http://localhost:3000, paste a Part Studio URL
-   (`https://cad.onshape.com/documents/…/w/…/e/…`) and click **Load from URL**. Then choose the part.
+Why the Worker? Onshape's token endpoint needs the OAuth **client secret**, which must never be put in a
+public web page, and Onshape's API doesn't accept calls made directly from other websites' JavaScript (no
+CORS). The Worker is about 100 lines (`worker/worker.js`), only relays a short list of **read-only** calls,
+and only answers requests coming from your Pages site. Cloudflare's free plan allows 100,000 requests a day.
 
-### Option B: run inside Onshape as an extension (OAuth)
+You'll do this once. It takes about 20 minutes. Field names in the two dashboards may be worded slightly
+differently from what's written here.
 
-Onshape only embeds **HTTPS** pages, so the app has to be served over HTTPS:
+### Step 1: GitHub Pages
+1. In the repo, go to **Settings → Pages**. Under *Build and deployment*, choose **Deploy from a branch**,
+   branch **main**, folder **/ (root)**, and click **Save**.
+2. After a minute, **https://raman995.github.io/FDM-FEA/** should show the app (not this README). If you still
+   see the README, do a hard refresh (Ctrl+F5).
 
-* **Local development**: create a trusted certificate with [mkcert](https://github.com/FiloSottile/mkcert):
-  `mkcert -install` then `mkcert localhost`. Set `SSL_CERT=localhost.pem` and `SSL_KEY=localhost-key.pem` in `.env`.
-  The app is then served at `https://localhost:3000`.
-* **Shared use**: deploy the folder to any Node host (Render, Fly.io, Railway, a VPS…) behind HTTPS.
-  Alternatively, run it locally behind a tunnel such as `cloudflared` or `ngrok`.
+### Step 2: Create the OAuth application in the Onshape Developer Portal
+1. Go to **https://dev-portal.onshape.com**, sign in with your Onshape account, open **OAuth applications** and
+   click **Create new OAuth application**.
+2. Fill in:
+   * **Name**: `FDM-FEA` (it must be unique across Onshape, so add something if it's taken).
+   * **Primary format**: a unique ID such as `com.raman995.fdmfea`.
+   * **Summary**: `Layer-aware stress analysis for 3D-printed parts`.
+   * **Redirect URLs**: `https://raman995.github.io/FDM-FEA/oauth-callback.html` (exactly this).
+   * **OAuth URL** / **Sign-in URL** (if asked): `https://raman995.github.io/FDM-FEA/`.
+   * **Permissions**: tick **Application can read your profile information** and **Application can read your
+     documents**. Nothing else is needed.
+3. Click **Create application**. Copy the **Client ID** and the **Client secret** somewhere safe. The secret
+   is shown **only once**. Never commit the secret to GitHub.
 
-Then register the app:
+### Step 3: Create the Cloudflare Worker
+1. Make a free account at **https://dash.cloudflare.com/sign-up**.
+2. Go to **Workers & Pages → Create → Create Worker**. Name it `fdm-fea-auth`, then click **Deploy** (this deploys the
+   "Hello World" starter).
+3. Click **Edit code**, delete everything in `worker.js`, paste in the contents of
+   [`worker/worker.js`](worker/worker.js) from this repo, and click **Deploy**.
+4. Go back to the Worker, open **Settings → Variables and Secrets** and add:
+   | Name | Type | Value |
+   |---|---|---|
+   | `ONSHAPE_CLIENT_ID` | Text | your Client ID |
+   | `ONSHAPE_CLIENT_SECRET` | **Secret** | your Client secret |
+   | `ALLOWED_ORIGIN` | Text | `https://raman995.github.io` (no trailing slash, no `/FDM-FEA`) |
+   Then click **Deploy**.
+5. Copy the Worker's URL (something like `https://fdm-fea-auth.<your-subdomain>.workers.dev`) and open it in a
+   browser. It should show `{"ok":true, … "configured":true …}`.
 
-1. Go to https://dev-portal.onshape.com, then **OAuth applications → Create new OAuth application**.
-   * Redirect URL: `https://localhost:3000/oauth/callback` (or your deployed host + `/oauth/callback`).
-   * Permissions: *Application can read your documents* (that is all it needs).
-   * Put the client ID and secret into `.env` as `ONSHAPE_CLIENT_ID` and `ONSHAPE_CLIENT_SECRET`, and set
-     `ONSHAPE_REDIRECT_URI` to exactly the same redirect URL.
-2. In that OAuth application, open the **Extensions** tab and **Add extension**:
-   * Location: **Element right panel**, context: **Selected part studio** (or use an *Element tab* if you
-     want a full-width view, which is more comfortable).
-   * Action URL:
+(Prefer the command line? `cd worker`, put your client ID in `wrangler.toml`, then run `npx wrangler deploy` and
+`npx wrangler secret put ONSHAPE_CLIENT_SECRET`.)
+
+### Step 4: Point the app at your app and Worker
+Edit [`config.js`](config.js) in the repo root (the GitHub web editor is fine) and fill in the two public values:
+
+```js
+clientId: 'YOUR_CLIENT_ID',
+workerUrl: 'https://fdm-fea-auth.<your-subdomain>.workers.dev',
+```
+
+Commit to **main**. Pages redeploys within a minute or two.
+
+### Step 5: Add the extension (the panel in your Part Studio)
+1. In the Developer Portal, open your OAuth application, go to the **Extensions** tab and click **Add extension**.
+2. Fill in:
+   * **Name**: `FDM-FEA stress analysis`.
+   * **Location**: **Element right panel**.
+   * **Context**: **Selected Part Studio** (shown as *Part Studio*).
+   * **Action URL**:
      ```
-     https://localhost:3000/?documentId={$documentId}&workspaceOrVersion={$workspaceOrVersion}&workspaceOrVersionId={$workspaceOrVersionId}&elementId={$elementId}
+     https://raman995.github.io/FDM-FEA/?documentId={$documentId}&workspaceOrVersion={$workspaceOrVersion}&workspaceOrVersionId={$workspaceOrVersionId}&elementId={$elementId}
      ```
-   * Upload any icon.
-3. Create a (private) **Store entry** for the app and **subscribe** to it from the Onshape App Store.
-   Onshape only shows extensions from apps you are subscribed to.
-4. Open a Part Studio and open the 3DStress panel. Click **Sign in to Onshape** (a pop-up appears once),
-   choose the Part Studio and the part, and click **Load part from Onshape**. If the part has an Onshape material assigned
-   (PLA, PETG, ABS, ASA, Nylon, PC, TPU), 3DStress selects the matching filament automatically.
+   * **Icon**: upload [`docs/icon.png`](docs/icon.png) (or [`docs/icon.svg`](docs/icon.svg)).
+3. Save.
 
-Notes:
-* OAuth sessions are kept in server memory, so you need to sign in again after a server restart.
-* For Enterprise or regional stacks, set `ONSHAPE_API_URL` and `ONSHAPE_OAUTH_URL` in `.env`.
-* The app uses Three.js from the unpkg CDN, so the browser needs internet access.
+Optional: you can add a second extension with **Location: Element tab** and Action URL
+`https://raman995.github.io/FDM-FEA/` to get a full-width tab (*+ → Add application*). The right panel is narrow,
+so the tab is more comfortable for big models. Onshape adds the document IDs to the URL by itself.
+
+### Step 6: Make it available to your own account
+Onshape only shows extensions from apps you're subscribed to.
+1. In the Developer Portal, open **Store entries → Create new store entry** and select your OAuth application.
+2. Give it a name, a short description and the icon, set **Pricing** to **Free**, and leave it **private** so only
+   you (and anyone you invite) can see it. Don't submit it for public review yet. Save.
+3. Open the store entry's App Store page (there's a link on the store entry; you can also search for it in
+   the Onshape App Store while signed in) and click **Subscribe** / **Get**. Grant the permissions when asked.
+
+### Step 7: Use it
+1. Open any Part Studio. In the right-hand panel strip there's a new FDM-FEA icon. Click it.
+2. Click **Sign in to Onshape** and allow access (only the first time). If the sign-in page doesn't load inside
+   the panel, click **Sign in (pop-up)** instead.
+3. Choose the part and click **Load part**. If the part has an Onshape material assigned (PLA, PETG, ABS, ASA, Nylon,
+   PC, TPU), the matching filament is selected for you. Then continue from step 2 of the workflow above.
+
+**Troubleshooting**
+* *"no OAuth client ID / worker URL in config.js"*: Step 4 isn't live yet. Wait for Pages to redeploy and refresh.
+* *"Origin not allowed"*: `ALLOWED_ORIGIN` must be exactly `https://raman995.github.io`.
+* *Sign-in fails with `invalid_grant` or a redirect error*: the Redirect URL in Step 2 must match
+  `https://raman995.github.io/FDM-FEA/oauth-callback.html` exactly, including the capital letters in `FDM-FEA`.
+* *Onshape 403*: the OAuth app needs the "read your documents" permission, and you must re-subscribe after
+  changing permissions.
+* Sign-in is remembered in this browser. **Sign out of Onshape** in the panel clears it.
+
+To share it publicly later, submit the store entry for Onshape's review. Everyone would then use your Worker,
+which is still within the free plan for normal use.
 
 ---
 
@@ -150,7 +211,7 @@ Ez, Gxz ×= (r₀ / r)^(0.4β) · q^0.3
 β is set per material (0.2–0.3) and q is the *Layer adhesion* quality factor (0.7 poor to 1.25 annealed/tuned).
 Thinner layers relative to the line width give stronger layer bonds, which matches published trends.
 
-**Walls, skins and infill.** For each element 3DStress computes the in-layer distance to the outer surface (perimeter walls,
+**Walls, skins and infill.** For each element FDM-FEA computes the in-layer distance to the outer surface (perimeter walls,
 thickness = walls × line width) and the vertical distance to the surface (top/bottom skins, thickness =
 layers × layer height). It then works out what fraction `f` of the element lies inside that solid shell. The rest is infill of density ρ:
 
@@ -217,15 +278,16 @@ results table let you check this for your own models.
 ## 6. Project layout
 
 ```
-server.js               zero-dependency Node server: static files, Onshape OAuth + API-key proxy, STL export
-.env.example            configuration template
-public/index.html       UI
-public/css/style.css
-public/js/main.js       UI logic, loads/fixtures editor, results display, export
-public/js/viewer.js     Three.js viewer, picking, layer-line shader, glyphs, markers
-public/js/model.js      STL welding/adjacency, face flood-select, result interpolation
-public/js/onshape.js    Onshape client (talks to the server's /api/onshape/* routes)
-public/js/fea/          solver (pure ES modules, run in a Web Worker or in Node)
+index.html              the app (served by GitHub Pages from the repo root)
+oauth-callback.html     OAuth redirect target: hands the sign-in code to the app
+config.js               public settings: OAuth client ID and Worker URL
+css/style.css
+js/main.js              UI logic, loads/fixtures editor, results display, export
+js/viewer.js            Three.js viewer, picking, layer-line shader, glyphs, markers
+js/model.js             STL welding/adjacency, face flood-select, result interpolation
+js/onshape.js           Onshape extension: document context, part list, STL export
+js/auth.js              browser OAuth (authorization code, tokens refreshed through the Worker)
+js/fea/                 solver (pure ES modules, run in a Web Worker or in Node)
   materials.js          material database, print-setting model, stiffness matrix
   geometry.js           STL parsing, build-frame rotation, voxelisation, mesh + shell fractions
   hex8.js               incompatible-mode hexahedron, stress recovery operators
@@ -234,13 +296,15 @@ public/js/fea/          solver (pure ES modules, run in a Web Worker or in Node)
   analyze.js            end-to-end pipeline
   worker.js             Web Worker wrapper (+ orientation study)
   shapes.js             primitive generators for samples/tests
-public/samples/         sample STLs (regenerate with `npm run samples`)
-test/verify.mjs         analytical verification suite
+samples/                sample STLs (regenerate with `npm run samples`)
+worker/worker.js        Cloudflare Worker: OAuth token exchange + read-only Onshape API relay
+worker/wrangler.toml    optional CLI deployment config for the Worker
+server.js               optional local static server (`npm start`)
+test/verify.mjs         analytical verification suite (`npm test`)
 ```
 
-### API routes (server)
-* `GET /api/config`: auth mode and sign-in state
-* `GET /api/onshape/elements?documentId&wvm&wvmid`: Part Studios in the document
-* `GET /api/onshape/parts?documentId&wvm&wvmid&elementId`: parts in a Part Studio
-* `GET /api/onshape/stl?documentId&wvm&wvmid&elementId[&partId]`: binary STL in mm
-* `GET /oauth/login`, `GET /oauth/callback`: OAuth2 authorization-code flow (pop-up)
+### Worker routes
+* `GET /`: health check
+* `POST /token` with `{code, redirect_uri}` or `{refresh_token}`: OAuth token exchange using the secret
+* `GET /api/v6/...`: relays these read-only calls with the user's Bearer token: document elements, part list,
+  part / Part Studio STL export, session info

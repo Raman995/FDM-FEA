@@ -1,8 +1,8 @@
 // Verification of the solver against closed-form solutions.
 // Run: node test/verify.mjs
-import { runAnalysis } from '../public/js/fea/analyze.js';
-import { box, cylinder } from '../public/js/fea/shapes.js';
-import { meshVolume } from '../public/js/fea/geometry.js';
+import { runAnalysis } from '../js/fea/analyze.js';
+import { box, cylinder } from '../js/fea/shapes.js';
+import { meshVolume } from '../js/fea/geometry.js';
 
 const iso = { label: 'iso', Exy: 2000, Ez: 2000, nuxy: 0.3, nuzx: 0.3, Gxz: 2000 / 2.6, Xt: 50, Xc: 60, Zt: 25, Zc: 60, Sz: 20, density: 1.2, beta: 0 };
 const solidPrint = { layerHeight: 0.2, lineWidth: 0.45, infill: 1, walls: 2, topBottomLayers: 4, pattern: 'grid', adhesion: 1 };
